@@ -4,6 +4,7 @@ package rc
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,22 +151,31 @@ func (p Params) GetHTTPRequest() (*http.Request, error) {
 			}
 		} else {
 			dataFloatsAsArray, ok := asMap["data"].([]interface{})
-			if !ok {
-				log.Printf("%T", dataFloatsAsMap["0"])
-				log.Print(asMap["data"])
-				dataFloatsAsMap = map[string]interface{}{}
-			}
-			data = make([]byte, len(dataFloatsAsArray))
-			for index, fl := range dataFloatsAsArray {
-				asFloat, ok := fl.(float64)
-				if ok {
-					data[index] = byte(asFloat)
-				} else {
-					log.Print("Not float trying byte")
-					asInt, ok := fl.(byte)
+			if ok {
+				data = make([]byte, len(dataFloatsAsArray))
+				for index, fl := range dataFloatsAsArray {
+					asFloat, ok := fl.(float64)
 					if ok {
-						data[index] = asInt
+						data[index] = byte(asFloat)
+					} else {
+						log.Print("Not float trying byte")
+						asInt, ok := fl.(byte)
+						if ok {
+							data[index] = asInt
+						}
 					}
+				}
+			} else {
+				dataAsString, ok := asMap["data"].(string)
+				if !ok {
+					log.Printf("%T", dataFloatsAsMap["0"])
+					log.Print(asMap["data"])
+					dataFloatsAsMap = map[string]interface{}{}
+				}
+				data = make([]byte, base64.StdEncoding.DecodedLen(len(dataAsString)))
+				_, err := base64.StdEncoding.Decode(data, []byte(dataAsString))
+				if err != nil {
+					return nil, ErrParamInvalid{fmt.Errorf("failed to decode base64 data for key %q", key)}
 				}
 			}
 		}
