@@ -188,12 +188,28 @@ func rcGetFileData(ctx context.Context, in rc.Params) (out rc.Params, err error)
 		return nil, err
 	}
 	filePath := path.Join(fs.Root(), remote)
-	obj, _ := fs.NewObject(ctx, filePath)
+	obj, err := fs.NewObject(ctx, filePath)
+	if err != nil {
+		return nil, err
+	}
 	size := obj.Size()
-	data := make([]byte, size)
+	buff := make([]byte, 200)
+	data := []byte{}
 	reader, err := obj.Open(ctx)
-	reader.Read(data)
+	if err != nil {
+		return nil, err
+	}
+	var total int64 = 0
+	for err != io.EOF && total < size {
+		n, err := reader.Read(buff)
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		data = append(data, buff[:n]...)
+		total = total + int64(n)
+	}
 	reader.Close()
+	data = data
 	return rc.Params{"data": data}, err
 }
 func init() {

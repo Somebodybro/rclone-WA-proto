@@ -172,8 +172,10 @@ func (p Params) GetHTTPRequest() (*http.Request, error) {
 					log.Print(asMap["data"])
 					dataFloatsAsMap = map[string]interface{}{}
 				}
-				data = make([]byte, base64.StdEncoding.DecodedLen(len(dataAsString)))
-				_, err := base64.StdEncoding.Decode(data, []byte(dataAsString))
+				log.Print("data as string rclone: ", dataAsString)
+				data, err = base64.StdEncoding.DecodeString(dataAsString)
+				log.Print("data len rclone: ", len(data))
+
 				if err != nil {
 					return nil, ErrParamInvalid{fmt.Errorf("failed to decode base64 data for key %q", key)}
 				}
