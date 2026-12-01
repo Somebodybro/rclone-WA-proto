@@ -604,7 +604,7 @@ func (f *Fs) listAllRootRecursive(ctx context.Context, dirID string, directories
 func (f *Fs) listAll(ctx context.Context, dirID string, directoriesOnly bool, filesOnly bool, recursive bool, fn listAllFn) (found bool, err error) {
 	// Special case: root directory with recursive listing
 	// pCloud API rejects folderid=0 with recursive=1 (error 1101)
-	// See: https://github.com/rclone/rclone/issues/9315
+	// See: https://github.com/Somebodybro/rclone-WA-proto/issues/9315
 	if recursive && dirIDtoNumber(dirID) == "0" {
 		return f.listAllRootRecursive(ctx, dirID, directoriesOnly, filesOnly, fn)
 	}

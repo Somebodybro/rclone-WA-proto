@@ -11,9 +11,8 @@ import (
 	"runtime"
 
 	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/lib/random"
 	"github.com/go-darwin/apfs"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/lib/random"
 )
 
 // Copy src to this remote using server-side copy operations.

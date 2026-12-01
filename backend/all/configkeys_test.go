@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/rclone/rclone/backend/all"
-	"github.com/rclone/rclone/fs"
+	_ "github.com/Somebodybro/rclone-WA-proto/backend/all"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/tools/go/packages"
@@ -21,7 +21,7 @@ import (
 //
 // These are still checked at runtime by the config file setter.
 var dynamicConfigKeys = map[string]map[string]bool{
-	"github.com/rclone/rclone/backend/sftp": {
+	"github.com/Somebodybro/rclone-WA-proto/backend/sftp": {
 		`fmt.Sprintf("%vsum_command", hashType)`: true,
 	},
 }
@@ -30,8 +30,8 @@ var dynamicConfigKeys = map[string]map[string]bool{
 // registered ri.
 func backendPackage(ri *fs.RegInfo) string {
 	name := runtime.FuncForPC(reflect.ValueOf(ri.NewFs).Pointer()).Name()
-	// name is like "github.com/rclone/rclone/backend/drive.NewFs" or
-	// "github.com/rclone/rclone/backend/drive.init.func1"
+	// name is like "github.com/Somebodybro/rclone-WA-proto/backend/drive.NewFs" or
+	// "github.com/Somebodybro/rclone-WA-proto/backend/drive.init.func1"
 	slash := strings.LastIndex(name, "/")
 	if dot := strings.Index(name[slash:], "."); dot >= 0 {
 		name = name[:slash+dot]
@@ -49,7 +49,7 @@ func isConfigmapSetter(t types.Type) bool {
 	if !ok || n.Obj().Pkg() == nil {
 		return false
 	}
-	return n.Obj().Pkg().Path() == "github.com/rclone/rclone/fs/config/configmap" && n.Obj().Name() != "Simple"
+	return n.Obj().Pkg().Path() == "github.com/Somebodybro/rclone-WA-proto/fs/config/configmap" && n.Obj().Name() != "Simple"
 }
 
 // configKeyArg returns the argument holding the config key if call
@@ -65,7 +65,7 @@ func configKeyArg(info *types.Info, call *ast.CallExpr) (keyArg ast.Expr, isPutT
 			return call.Args[0], false
 		}
 	case "PutToken":
-		if obj := info.Uses[sel.Sel]; obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == "github.com/rclone/rclone/lib/oauthutil" {
+		if obj := info.Uses[sel.Sel]; obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == "github.com/Somebodybro/rclone-WA-proto/lib/oauthutil" {
 			return nil, true
 		}
 	case "ConfigFileSet", "FileSetValue", "SetValueAndSave":

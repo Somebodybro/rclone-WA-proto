@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rclone/rclone/fs"
-	rclonemultipart "github.com/rclone/rclone/lib/multipart"
-	"github.com/rclone/rclone/lib/rest"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	rclonemultipart "github.com/Somebodybro/rclone-WA-proto/lib/multipart"
+	"github.com/Somebodybro/rclone-WA-proto/lib/rest"
 )
 
 // multipartUpload uploads a file in fixed-size chunks using the multipart API.

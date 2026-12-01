@@ -154,7 +154,7 @@ func TestContentDirectoryBrowseMetadata(t *testing.T) {
 
 // Check that Browse response arguments are in the SCPD-defined order.
 // Samsung TVs require this specific ordering to work correctly.
-// See: https://github.com/rclone/rclone/issues/9346
+// See: https://github.com/Somebodybro/rclone-WA-proto/issues/9346
 func TestContentDirectoryBrowseResponseOrder(t *testing.T) {
 	req, err := http.NewRequest("POST", baseURL+serviceControlURL, strings.NewReader(`
 <?xml version="1.0" encoding="utf-8"?>

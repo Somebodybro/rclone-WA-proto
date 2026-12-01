@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/config/configmap"
-	"github.com/rclone/rclone/fs/fserrors"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
+	"github.com/Somebodybro/rclone-WA-proto/fs/fserrors"
 
 	"github.com/Somebodybro/rclone-WA-proto/backend/iclouddrive/api"
 	"github.com/Somebodybro/rclone-WA-proto/fs/hash"

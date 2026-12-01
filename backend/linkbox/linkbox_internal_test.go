@@ -7,7 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/rclone/rclone/lib/pool"
+	"github.com/Somebodybro/rclone-WA-proto/lib/pool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

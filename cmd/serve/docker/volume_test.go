@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	_ "github.com/rclone/rclone/backend/local"
+	_ "github.com/Somebodybro/rclone-WA-proto/backend/local"
 )
 
 // persistedCopy returns vol as it comes back from the plugin state file:

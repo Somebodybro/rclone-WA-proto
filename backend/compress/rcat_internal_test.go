@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/rclone/rclone/backend/memory"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/object"
-	"github.com/rclone/rclone/lib/pool"
-	"github.com/rclone/rclone/lib/random"
+	_ "github.com/Somebodybro/rclone-WA-proto/backend/memory"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/object"
+	"github.com/Somebodybro/rclone-WA-proto/lib/pool"
+	"github.com/Somebodybro/rclone-WA-proto/lib/random"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

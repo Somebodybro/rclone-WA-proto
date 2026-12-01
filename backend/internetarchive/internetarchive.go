@@ -29,21 +29,9 @@ import (
 	"github.com/Somebodybro/rclone-WA-proto/lib/encoder"
 	"github.com/Somebodybro/rclone-WA-proto/lib/pacer"
 	"github.com/Somebodybro/rclone-WA-proto/lib/random"
+	"github.com/Somebodybro/rclone-WA-proto/lib/readers"
 	"github.com/Somebodybro/rclone-WA-proto/lib/rest"
 	"github.com/ncw/swift/v2"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/config"
-	"github.com/rclone/rclone/fs/config/configmap"
-	"github.com/rclone/rclone/fs/config/configstruct"
-	"github.com/rclone/rclone/fs/fserrors"
-	"github.com/rclone/rclone/fs/fshttp"
-	"github.com/rclone/rclone/fs/hash"
-	"github.com/rclone/rclone/lib/bucket"
-	"github.com/rclone/rclone/lib/encoder"
-	"github.com/rclone/rclone/lib/pacer"
-	"github.com/rclone/rclone/lib/random"
-	"github.com/rclone/rclone/lib/readers"
-	"github.com/rclone/rclone/lib/rest"
 )
 
 // Register with Fs

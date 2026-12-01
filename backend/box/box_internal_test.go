@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rclone/rclone/backend/box/api"
-	"github.com/rclone/rclone/fs/config/configmap"
-	"github.com/rclone/rclone/lib/jwtutil"
+	"github.com/Somebodybro/rclone-WA-proto/backend/box/api"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
+	"github.com/Somebodybro/rclone-WA-proto/lib/jwtutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

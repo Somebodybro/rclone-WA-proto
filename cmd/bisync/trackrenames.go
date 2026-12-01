@@ -3,8 +3,8 @@ package bisync
 import (
 	"context"
 
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/sync/trackrenames"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/sync/trackrenames"
 )
 
 func (b *bisyncRun) trackRenamesPreflight() bool {

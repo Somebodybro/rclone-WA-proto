@@ -25,13 +25,6 @@ import (
 	"github.com/Somebodybro/rclone-WA-proto/fs/fspath"
 	"github.com/Somebodybro/rclone-WA-proto/lib/terminal"
 	"github.com/peterh/liner"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/config/configmap"
-	"github.com/rclone/rclone/fs/config/configstruct"
-	"github.com/rclone/rclone/fs/config/obscure"
-	"github.com/rclone/rclone/fs/driveletter"
-	"github.com/rclone/rclone/fs/fspath"
-	"github.com/rclone/rclone/lib/terminal"
 )
 
 var (

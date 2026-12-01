@@ -113,7 +113,7 @@ require (
 	storj.io/uplink v1.14.5
 )
 
-require github.com/rclone/rclone v1.76.0
+require github.com/Somebodybro/rclone-WA-proto v1.76.0
 
 require (
 	cloud.google.com/go/auth v0.24.1-0.20261001053825-dbc26066f70a // indirect

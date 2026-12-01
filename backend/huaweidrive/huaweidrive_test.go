@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rclone/rclone/backend/huaweidrive/api"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/config/configmap"
-	"github.com/rclone/rclone/fs/hash"
-	"github.com/rclone/rclone/fstest/fstests"
-	"github.com/rclone/rclone/lib/encoder"
+	"github.com/Somebodybro/rclone-WA-proto/backend/huaweidrive/api"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
+	"github.com/Somebodybro/rclone-WA-proto/fs/hash"
+	"github.com/Somebodybro/rclone-WA-proto/fstest/fstests"
+	"github.com/Somebodybro/rclone-WA-proto/lib/encoder"
 )
 
 // Limits on the chunk size accepted by the resumable upload API

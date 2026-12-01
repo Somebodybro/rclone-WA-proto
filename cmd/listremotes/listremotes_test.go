@@ -3,7 +3,7 @@ package ls
 import (
 	"testing"
 
-	"github.com/rclone/rclone/fs/config"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

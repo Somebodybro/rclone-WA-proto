@@ -9,9 +9,9 @@ import (
 	"os"
 	"sync"
 
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/lib/filepool"
 	"github.com/pkg/sftp"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/lib/filepool"
 )
 
 // poolFile is a pooled write handle together with the connection it lives on.

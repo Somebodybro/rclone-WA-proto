@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rclone/rclone/lib/ranges"
+	"github.com/Somebodybro/rclone-WA-proto/lib/ranges"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

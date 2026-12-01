@@ -14,11 +14,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fstest"
-	"github.com/rclone/rclone/fstest/testy"
-	"github.com/rclone/rclone/lib/buildinfo"
-	"github.com/rclone/rclone/lib/israce"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fstest"
+	"github.com/Somebodybro/rclone-WA-proto/fstest/testy"
+	"github.com/Somebodybro/rclone-WA-proto/lib/buildinfo"
+	"github.com/Somebodybro/rclone-WA-proto/lib/israce"
 )
 
 // checkRcloneBinaryVersion runs whichever rclone is on the PATH and checks

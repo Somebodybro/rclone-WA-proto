@@ -18,15 +18,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	fshash "github.com/Somebodybro/rclone-WA-proto/fs/hash"
+	"github.com/Somebodybro/rclone-WA-proto/fs/operations"
+	"github.com/Somebodybro/rclone-WA-proto/vfs"
+	"github.com/Somebodybro/rclone-WA-proto/vfs/vfscommon"
 	"github.com/google/uuid"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/ncw/swift/v2"
 	"github.com/rclone/gofakes3"
-	"github.com/rclone/rclone/fs"
-	fshash "github.com/rclone/rclone/fs/hash"
-	"github.com/rclone/rclone/fs/operations"
-	"github.com/rclone/rclone/vfs"
-	"github.com/rclone/rclone/vfs/vfscommon"
 )
 
 var (

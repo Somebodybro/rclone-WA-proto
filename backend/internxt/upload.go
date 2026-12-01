@@ -11,13 +11,13 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/chunksize"
+	"github.com/Somebodybro/rclone-WA-proto/lib/multipart"
+	"github.com/Somebodybro/rclone-WA-proto/lib/pool"
 	"github.com/internxt/rclone-adapter/buckets"
 	sdkerrors "github.com/internxt/rclone-adapter/errors"
 	"github.com/internxt/rclone-adapter/files"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/chunksize"
-	"github.com/rclone/rclone/lib/multipart"
-	"github.com/rclone/rclone/lib/pool"
 )
 
 var warnStreamUpload sync.Once

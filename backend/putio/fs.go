@@ -20,22 +20,12 @@ import (
 	"github.com/Somebodybro/rclone-WA-proto/fs/fshttp"
 	"github.com/Somebodybro/rclone-WA-proto/fs/hash"
 	"github.com/Somebodybro/rclone-WA-proto/lib/dircache"
+	"github.com/Somebodybro/rclone-WA-proto/lib/multipart"
 	"github.com/Somebodybro/rclone-WA-proto/lib/oauthutil"
 	"github.com/Somebodybro/rclone-WA-proto/lib/pacer"
 	"github.com/Somebodybro/rclone-WA-proto/lib/random"
 	"github.com/Somebodybro/rclone-WA-proto/lib/readers"
 	"github.com/putdotio/go-putio/putio"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/config/configmap"
-	"github.com/rclone/rclone/fs/config/configstruct"
-	"github.com/rclone/rclone/fs/fshttp"
-	"github.com/rclone/rclone/fs/hash"
-	"github.com/rclone/rclone/lib/dircache"
-	"github.com/rclone/rclone/lib/multipart"
-	"github.com/rclone/rclone/lib/oauthutil"
-	"github.com/rclone/rclone/lib/pacer"
-	"github.com/rclone/rclone/lib/random"
-	"github.com/rclone/rclone/lib/readers"
 )
 
 // Fs represents a remote Putio server

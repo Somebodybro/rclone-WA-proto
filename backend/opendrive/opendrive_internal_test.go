@@ -1,8 +1,8 @@
 package opendrive
 
 import (
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fstest/fstests"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fstest/fstests"
 )
 
 // SetUploadChunkSize changes the configured chunk size, returning the old value.

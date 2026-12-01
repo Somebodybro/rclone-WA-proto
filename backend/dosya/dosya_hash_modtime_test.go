@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rclone/rclone/backend/dosya/api"
-	"github.com/rclone/rclone/fs/hash"
-	"github.com/rclone/rclone/lib/dircache"
+	"github.com/Somebodybro/rclone-WA-proto/backend/dosya/api"
+	"github.com/Somebodybro/rclone-WA-proto/fs/hash"
+	"github.com/Somebodybro/rclone-WA-proto/lib/dircache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

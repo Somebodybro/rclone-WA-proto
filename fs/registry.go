@@ -13,10 +13,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/rclone/rclone/backend/overview"
-	"github.com/rclone/rclone/fs/config/configmap"
-	"github.com/rclone/rclone/fs/config/configstruct"
-	"github.com/rclone/rclone/lib/errcount"
+	"github.com/Somebodybro/rclone-WA-proto/backend/overview"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config/configstruct"
+	"github.com/Somebodybro/rclone-WA-proto/lib/errcount"
 )
 
 // Registry of filesystems

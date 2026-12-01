@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/rclone/rclone/cmd/bisync/bilib"
+	"github.com/Somebodybro/rclone-WA-proto/cmd/bisync/bilib"
 	"github.com/stretchr/testify/assert"
 )
 

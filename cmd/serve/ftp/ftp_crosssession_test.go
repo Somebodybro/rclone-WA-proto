@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/Somebodybro/rclone-WA-proto/backend/local"
+	"github.com/Somebodybro/rclone-WA-proto/cmd/serve/proxy"
+	"github.com/Somebodybro/rclone-WA-proto/lib/israce"
+	"github.com/Somebodybro/rclone-WA-proto/vfs/vfscommon"
 	ftpclient "github.com/jlaffaye/ftp"
-	_ "github.com/rclone/rclone/backend/local"
-	"github.com/rclone/rclone/cmd/serve/proxy"
-	"github.com/rclone/rclone/lib/israce"
-	"github.com/rclone/rclone/vfs/vfscommon"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

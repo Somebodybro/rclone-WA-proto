@@ -5,8 +5,8 @@ package iclouddrive
 import (
 	"testing"
 
-	"github.com/rclone/rclone/backend/iclouddrive/api"
-	"github.com/rclone/rclone/fs/config/configmap"
+	"github.com/Somebodybro/rclone-WA-proto/backend/iclouddrive/api"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

@@ -16,14 +16,8 @@ import (
 	"github.com/Somebodybro/rclone-WA-proto/fs/accounting"
 	"github.com/Somebodybro/rclone-WA-proto/fs/filter"
 	"github.com/Somebodybro/rclone-WA-proto/fs/operations"
+	"github.com/Somebodybro/rclone-WA-proto/lib/sanitize"
 	"github.com/mholt/archives"
-	"github.com/rclone/rclone/cmd"
-	"github.com/rclone/rclone/cmd/archive"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/accounting"
-	"github.com/rclone/rclone/fs/filter"
-	"github.com/rclone/rclone/fs/operations"
-	"github.com/rclone/rclone/lib/sanitize"
 	"github.com/spf13/cobra"
 )
 

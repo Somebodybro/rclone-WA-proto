@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rclone/rclone/fs/config/configmap"
+	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
 )
 
 func newTestTokenSource(t *testing.T) *TokenSource {

@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rclone/rclone/backend/kdrive/api"
-	"github.com/rclone/rclone/backend/kdrive/khash"
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/chunksize"
-	"github.com/rclone/rclone/lib/rest"
+	"github.com/Somebodybro/rclone-WA-proto/backend/kdrive/api"
+	"github.com/Somebodybro/rclone-WA-proto/backend/kdrive/khash"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/chunksize"
+	"github.com/Somebodybro/rclone-WA-proto/lib/rest"
 	"github.com/zeebo/xxh3"
 	"golang.org/x/text/unicode/norm"
 )

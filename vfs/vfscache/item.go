@@ -10,14 +10,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/fserrors"
-	"github.com/rclone/rclone/fs/operations"
-	"github.com/rclone/rclone/lib/file"
-	"github.com/rclone/rclone/lib/ranges"
-	"github.com/rclone/rclone/vfs/vfscache/downloaders"
-	"github.com/rclone/rclone/vfs/vfscache/writeback"
-	"github.com/rclone/rclone/vfs/vfscommon"
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/fserrors"
+	"github.com/Somebodybro/rclone-WA-proto/fs/operations"
+	"github.com/Somebodybro/rclone-WA-proto/lib/file"
+	"github.com/Somebodybro/rclone-WA-proto/lib/ranges"
+	"github.com/Somebodybro/rclone-WA-proto/vfs/vfscache/downloaders"
+	"github.com/Somebodybro/rclone-WA-proto/vfs/vfscache/writeback"
+	"github.com/Somebodybro/rclone-WA-proto/vfs/vfscommon"
 )
 
 // NB as Cache and Item are tightly linked it is necessary to have a

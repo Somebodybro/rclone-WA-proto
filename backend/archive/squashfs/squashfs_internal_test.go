@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	_ "github.com/rclone/rclone/backend/local"
-	fscache "github.com/rclone/rclone/fs/cache"
+	_ "github.com/Somebodybro/rclone-WA-proto/backend/local"
+	fscache "github.com/Somebodybro/rclone-WA-proto/fs/cache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
