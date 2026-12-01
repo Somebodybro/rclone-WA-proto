@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Somebodybro/rclone-WA-proto/fs"
 	"github.com/oracle/oci-go-sdk/v65/objectstorage"
 )
 

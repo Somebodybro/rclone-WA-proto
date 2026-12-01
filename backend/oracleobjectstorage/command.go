@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Somebodybro/rclone-WA-proto/fs"
+	"github.com/Somebodybro/rclone-WA-proto/fs/operations"
 	"github.com/oracle/oci-go-sdk/v65/objectstorage"
 )
 

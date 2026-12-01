@@ -216,10 +216,9 @@ func rcGetFileData(ctx context.Context, in rc.Params) (out rc.Params, err error)
 }
 func init() {
 	rc.Add(rc.Call{
-		Path:         "operations/cat",
-		AuthRequired: true,
-		Fn:           rcGetFileData,
-		Title:        "returns a single files data",
+		Path:  "operations/cat",
+		Fn:    rcGetFileData,
+		Title: "returns a single files data",
 		Help: `This takes the following parameters:
 
 - fs - a remote name string e.g. "drive:"
