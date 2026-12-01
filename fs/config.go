@@ -43,6 +43,22 @@ var (
 	// implementation from the fs
 	CountError = func(ctx context.Context, err error) error { return err }
 
+	// StatsGroupFromContext returns the stats group from ctx if set.
+	//
+	// This is used to attribute logs to stats groups.
+	//
+	// This is a function pointer to decouple the accounting
+	// implementation from the fs
+	StatsGroupFromContext = func(ctx context.Context) (string, bool) { return "", false }
+
+	// JobIDFromContext returns the ID of the rc job in ctx if set.
+	//
+	// This is used to attribute logs to the rc job which made them.
+	//
+	// This is a function pointer to decouple the rc jobs
+	// implementation from the fs
+	JobIDFromContext = func(ctx context.Context) (int64, bool) { return 0, false }
+
 	// ConfigProvider is the config key used for provider options
 	ConfigProvider = "provider"
 
@@ -130,6 +146,11 @@ var ConfigOptionsInfo = Options{{
 	Name:    "no_check_certificate",
 	Default: false,
 	Help:    "Do not verify the server SSL certificate (insecure)",
+	Groups:  "Networking",
+}, {
+	Name:    "allow_https_downgrade",
+	Default: false,
+	Help:    "Follow redirects from HTTPS to HTTP (insecure)",
 	Groups:  "Networking",
 }, {
 	Name:    "ask_password",
@@ -363,9 +384,14 @@ var ConfigOptionsInfo = Options{{
 	Help:    "Maximum duration rclone will transfer data for",
 	Groups:  "Copy",
 }, {
+	Name:    "max_errors",
+	Default: 0,
+	Help:    "Stop transferring after this many errors (0 for off)",
+	Groups:  "Copy",
+}, {
 	Name:    "cutoff_mode",
 	Default: CutoffMode(0),
-	Help:    "Mode to stop transfers when reaching the max transfer limit HARD|SOFT|CAUTIOUS",
+	Help:    "Mode to stop transfers when reaching the max transfer, duration or errors limit HARD|SOFT|CAUTIOUS",
 	Groups:  "Copy",
 }, {
 	Name:    "max_backlog",
@@ -589,6 +615,7 @@ type ConfigInfo struct {
 	ExpectContinueTimeout      Duration          `config:"expect_continue_timeout"`
 	Dump                       DumpFlags         `config:"dump"`
 	InsecureSkipVerify         bool              `config:"no_check_certificate"` // Skip server certificate verification
+	AllowHTTPSDowngrade        bool              `config:"allow_https_downgrade"`
 	DeleteMode                 DeleteMode        `config:"delete_mode"`
 	MaxDelete                  int64             `config:"max_delete"`
 	MaxDeleteSize              SizeSuffix        `config:"max_delete_size"`
@@ -635,6 +662,7 @@ type ConfigInfo struct {
 	UseServerModTime           bool              `config:"use_server_modtime"`
 	MaxTransfer                SizeSuffix        `config:"max_transfer"`
 	MaxDuration                Duration          `config:"max_duration"`
+	MaxErrors                  int               `config:"max_errors"`
 	CutoffMode                 CutoffMode        `config:"cutoff_mode"`
 	MaxBacklog                 int               `config:"max_backlog"`
 	MaxStatsGroups             int               `config:"max_stats_groups"`
@@ -802,10 +830,14 @@ func GetConfig(ctx context.Context) *ConfigInfo {
 }
 
 // CopyConfig copies the global config (if any) from srcCtx into
-// dstCtx returning the new context.
+// dstCtx returning the new context. It also copies the rc request
+// marker if present.
 func CopyConfig(dstCtx, srcCtx context.Context) context.Context {
 	if srcCtx == nil {
 		return dstCtx
+	}
+	if IsRCRequest(srcCtx) {
+		dstCtx = WithRCRequest(dstCtx)
 	}
 	c := srcCtx.Value(configContextKey)
 	if c == nil {

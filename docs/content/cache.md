@@ -15,7 +15,7 @@ and may be removed at some point.
 ## Status
 
 The cache backend code is working but it currently doesn't
-have a maintainer so there are [outstanding bugs](https://github.com/rclone/rclone/issues?q=is%3Aopen+is%3Aissue+label%3Abug+label%3A%22Remote%3A+Cache%22) which aren't getting fixed.
+have a maintainer so there are [outstanding bugs](https://github.com/Somebodybro/rclone-WA-proto/issues?q=is%3Aopen+is%3Aissue+label%3Abug+label%3A%22Remote%3A+Cache%22) which aren't getting fixed.
 
 The cache backend is due to be phased out in favour of the VFS caching
 layer eventually which is more tightly integrated into rclone.
@@ -255,9 +255,9 @@ on Linux flavors and Windows as cache is heavily dependent on them.
 
 Any reports or feedback on how cache behaves on this OS is greatly appreciated.
 
-- [Issue #1935](https://github.com/rclone/rclone/issues/1935)
-- [Issue #1907](https://github.com/rclone/rclone/issues/1907)
-- [Issue #1834](https://github.com/rclone/rclone/issues/1834)
+- [Issue #1935](https://github.com/Somebodybro/rclone-WA-proto/issues/1935)
+- [Issue #1907](https://github.com/Somebodybro/rclone-WA-proto/issues/1907)
+- [Issue #1834](https://github.com/Somebodybro/rclone-WA-proto/issues/1834)
 
 #### Risk of throttling
 
@@ -278,8 +278,8 @@ Some recommendations:
 
 Future enhancements:
 
-- [Issue #1937](https://github.com/rclone/rclone/issues/1937)
-- [Issue #1936](https://github.com/rclone/rclone/issues/1936)
+- [Issue #1937](https://github.com/Somebodybro/rclone-WA-proto/issues/1937)
+- [Issue #1936](https://github.com/Somebodybro/rclone-WA-proto/issues/1936)
 
 #### cache and crypt
 
@@ -447,17 +447,6 @@ Properties:
 ### Advanced options
 
 Here are the Advanced options specific to cache (Cache a remote).
-
-#### --cache-plex-token
-
-The plex token for authentication - auto set normally.
-
-Properties:
-
-- Config:      plex_token
-- Env Var:     RCLONE_CACHE_PLEX_TOKEN
-- Type:        string
-- Required:    false
 
 #### --cache-plex-insecure
 

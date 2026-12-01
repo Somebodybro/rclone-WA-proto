@@ -22,6 +22,7 @@ var NewYamlMap = orderedmap.New[string, string]
 type Quirks struct {
 	ListVersion                 *int   `yaml:"list_version,omitempty"`     // 1 or 2
 	ForcePathStyle              *bool  `yaml:"force_path_style,omitempty"` // true = path-style
+	NoCheckBucket               *bool  `yaml:"no_check_bucket,omitempty"`  // true = skip HeadBucket/CreateBucket
 	ListURLEncode               *bool  `yaml:"list_url_encode,omitempty"`
 	UseMultipartEtag            *bool  `yaml:"use_multipart_etag,omitempty"`
 	UseAlreadyExists            *bool  `yaml:"use_already_exists,omitempty"`
@@ -30,6 +31,7 @@ type Quirks struct {
 	MightGzip                   *bool  `yaml:"might_gzip,omitempty"`
 	UseMultipartUploads         *bool  `yaml:"use_multipart_uploads,omitempty"`
 	UseUnsignedPayload          *bool  `yaml:"use_unsigned_payload,omitempty"`
+	ListVersionsOldestFirst     *bool  `yaml:"list_versions_oldest_first,omitempty"`
 	UseXID                      *bool  `yaml:"use_x_id,omitempty"`
 	SignAcceptEncoding          *bool  `yaml:"sign_accept_encoding,omitempty"`
 	EtagIsNotMD5                *bool  `yaml:"etag_is_not_md5,omitempty"`

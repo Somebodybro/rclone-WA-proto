@@ -89,18 +89,19 @@ func TestRcServer(t *testing.T) {
 }
 
 type testRun struct {
-	Name        string
-	URL         string
-	User        string
-	Pass        string
-	Status      int
-	Method      string
-	Range       string
-	Body        string
-	ContentType string
-	Expected    string
-	Contains    *regexp.Regexp
-	Headers     map[string]string
+	Name           string
+	URL            string
+	User           string
+	Pass           string
+	Status         int
+	Method         string
+	Range          string
+	Body           string
+	ContentType    string
+	Expected       string
+	Contains       *regexp.Regexp
+	Headers        map[string]string
+	RequestHeaders map[string]string
 }
 
 // Run a suite of tests
@@ -143,6 +144,9 @@ func emulateCalls(t *testing.T, tests []testRun, mux chi.Router, testURL string)
 			}
 			if test.User != "" && test.Pass != "" {
 				req.SetBasicAuth(test.User, test.Pass)
+			}
+			for k, v := range test.RequestHeaders {
+				req.Header.Set(k, v)
 			}
 
 			w := httptest.NewRecorder()
@@ -262,9 +266,9 @@ func TestRemoteServing(t *testing.T) {
 </head>
 <body>
 <h1>Directory listing of /</h1>
-<a href="dir/">dir/</a><br />
-<a href="modtime/">modtime/</a><br />
-<a href="file.txt">file.txt</a><br />
+<a href="./dir/">dir/</a><br />
+<a href="./modtime/">modtime/</a><br />
+<a href="./file.txt">file.txt</a><br />
 </body>
 </html>
 `,
@@ -313,7 +317,7 @@ func TestRemoteServing(t *testing.T) {
 </head>
 <body>
 <h1>Directory listing of /dir</h1>
-<a href="file2.txt">file2.txt</a><br />
+<a href="./file2.txt">file2.txt</a><br />
 </body>
 </html>
 `,
@@ -368,7 +372,204 @@ func TestRemoteServing(t *testing.T) {
 	opt := newTestOpt()
 	opt.Serve = true
 	opt.Files = testFs
+	opt.NoAuth = true
 	testServer(t, tests, &opt)
+}
+
+// TestCheckServeRemote must reject request-derived backend instantiation on the
+// unauthenticated file-serving path, and global.* config mutation.
+func TestCheckServeRemote(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		fsName        string
+		authenticated bool
+		wantErr       string // substring of expected error, "" means no error
+	}{
+		// Plain named remotes are always allowed
+		{name: "named remote unauth", fsName: "remote:path", wantErr: ""},
+		{name: "named remote auth", fsName: "remote:path", authenticated: true, wantErr: ""},
+		// Inline backend definitions can run commands (webdav bearer_token_command, sftp ssh)
+		{name: "inline webdav unauth", fsName: ":webdav,url=http://localhost,bearer_token_command=id:", wantErr: "inline remotes"},
+		{name: "inline sftp unauth", fsName: ":sftp,ssh=id:", wantErr: "inline remotes"},
+		{name: "inline memory unauth", fsName: ":memory:", wantErr: "inline remotes"},
+		{name: "inline webdav blocked even when authed", fsName: ":webdav,url=http://localhost,bearer_token_command=id:", authenticated: true, wantErr: "inline remotes"},
+		{name: "inline sftp blocked even when authed", fsName: ":sftp,ssh=id:", authenticated: true, wantErr: "inline remotes"},
+		{name: "inline memory blocked even when authed", fsName: ":memory:", authenticated: true, wantErr: "inline remotes"},
+		// Bare local paths allow arbitrary local file access
+		{name: "bare path unauth", fsName: "/etc/passwd", wantErr: "local paths"},
+		{name: "bare path allowed when authed", fsName: "/etc/passwd", authenticated: true, wantErr: ""},
+		// :local: without parameters is the same as a bare local path
+		{name: "inline local unauth", fsName: ":local:/etc", wantErr: "local paths"},
+		{name: "inline local allowed when authed", fsName: ":local:/etc", authenticated: true, wantErr: ""},
+		{name: "inline local with parameters blocked even when authed", fsName: ":local,copy_links:/etc", authenticated: true, wantErr: "connection string"},
+		// Connection string overrides can set command-executing options
+		{name: "connection string unauth", fsName: "remote,vendor=other:path", wantErr: "connection string"},
+		{name: "connection string blocked even when authed", fsName: "remote,vendor=other:path", authenticated: true, wantErr: "connection string"},
+		// global.* mutates process-wide config and is never allowed
+		{name: "global config unauth", fsName: "remote,global.http_proxy=x:path", wantErr: "global.http_proxy"},
+		{name: "global config blocked even when authed", fsName: "remote,global.http_proxy=x:path", authenticated: true, wantErr: "global.http_proxy"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := checkServeRemote(test.fsName, test.authenticated)
+			if test.wantErr == "" {
+				assert.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), test.wantErr)
+			}
+		})
+	}
+}
+
+// On an unauthenticated server the serve path must not instantiate
+// attacker-supplied inline remotes or local paths, but must still allow
+// configured named remotes.
+func TestServeRemoteUnauthenticated(t *testing.T) {
+	forbidden := regexp.MustCompile(`"status": 403`)
+	tests := []testRun{{
+		// An inline remote could run a command during initialisation
+		Name:     "inline-remote-rejected",
+		URL:      "[:local:" + testFs + "]/file.txt",
+		Status:   http.StatusForbidden,
+		Contains: forbidden,
+	}, {
+		Name:     "bare-local-path-rejected",
+		URL:      remoteURL + "file.txt",
+		Status:   http.StatusForbidden,
+		Contains: forbidden,
+	}, {
+		// A configured (here non-existent) named remote is allowed through to
+		// the backend, which then reports it isn't in the config file
+		Name:     "named-remote-allowed-through",
+		URL:      "[notfoundremote:]/",
+		Status:   http.StatusInternalServerError,
+		Contains: regexp.MustCompile(`didn't find section in config file`),
+	}}
+	opt := newTestOpt()
+	opt.Serve = true
+	testServer(t, tests, &opt)
+}
+
+// With --rc-no-auth the serve path serves local paths but must not
+// instantiate remotes configured by the request.
+func TestServeRemoteNoAuth(t *testing.T) {
+	tests := []testRun{{
+		Name:     "inline-remote-rejected",
+		URL:      "[:memory:]/file.txt",
+		Status:   http.StatusForbidden,
+		Contains: regexp.MustCompile(`inline remotes`),
+	}, {
+		Name:     "inline-local-served",
+		URL:      "[:local:" + testFs + "]/file.txt",
+		Status:   http.StatusOK,
+		Expected: "this is file1.txt\n",
+	}, {
+		Name:     "inline-local-with-parameters-rejected",
+		URL:      "[:local,copy_links:" + testFs + "]/file.txt",
+		Status:   http.StatusForbidden,
+		Contains: regexp.MustCompile(`connection string`),
+	}, {
+		Name:     "connection-string-rejected",
+		URL:      "[notfoundremote,vendor=other:]/",
+		Status:   http.StatusForbidden,
+		Contains: regexp.MustCompile(`connection string`),
+	}, {
+		Name:     "bare-local-path-served",
+		URL:      remoteURL + "file.txt",
+		Status:   http.StatusOK,
+		Expected: "this is file1.txt\n",
+	}, {
+		Name:     "named-remote-allowed-through",
+		URL:      "[notfoundremote:]/",
+		Status:   http.StatusInternalServerError,
+		Contains: regexp.MustCompile(`didn't find section in config file`),
+	}}
+	opt := newTestOpt()
+	opt.Serve = true
+	opt.NoAuth = true
+	testServer(t, tests, &opt)
+}
+
+// With authentication configured the serve path serves local paths but must
+// not instantiate remotes configured by the request, as a web page can make a
+// browser send a GET with its cached credentials without the server being
+// able to tell.
+func TestServeRemoteWithAuth(t *testing.T) {
+	const user, pass = "user", "pass"
+	tests := []testRun{{
+		// Authenticated requests can serve bare local paths again
+		Name:     "bare-local-path-served-when-authenticated",
+		URL:      remoteURL + "file.txt",
+		User:     user,
+		Pass:     pass,
+		Status:   http.StatusOK,
+		Expected: "this is file1.txt\n",
+	}, {
+		Name:     "inline-local-served-when-authenticated",
+		URL:      "[:local:" + testFs + "]/file.txt",
+		User:     user,
+		Pass:     pass,
+		Status:   http.StatusOK,
+		Expected: "this is file1.txt\n",
+	}, {
+		Name:     "inline-remote-rejected-when-authenticated",
+		URL:      "[:memory:]/file.txt",
+		User:     user,
+		Pass:     pass,
+		Status:   http.StatusForbidden,
+		Contains: regexp.MustCompile(`inline remotes`),
+	}, {
+		Name:     "connection-string-rejected-when-authenticated",
+		URL:      "[notfoundremote,vendor=other:]/",
+		User:     user,
+		Pass:     pass,
+		Status:   http.StatusForbidden,
+		Contains: regexp.MustCompile(`connection string`),
+	}, {
+		// global.* is blocked even for an authenticated request
+		Name:     "global-config-blocked-when-authenticated",
+		URL:      "[notfoundremote,global.http_proxy=x:]/",
+		User:     user,
+		Pass:     pass,
+		Status:   http.StatusForbidden,
+		Contains: regexp.MustCompile(`global\.http_proxy`),
+	}, {
+		// A request without credentials is rejected before reaching the handler
+		Name:     "unauthenticated-request-rejected",
+		URL:      remoteURL + "file.txt",
+		Status:   http.StatusUnauthorized,
+		Contains: regexp.MustCompile(``),
+	}}
+	opt := newTestOpt()
+	opt.Serve = true
+	opt.Files = testFs
+	opt.Auth.BasicUser = user
+	opt.Auth.BasicPass = pass
+	testServer(t, tests, &opt)
+}
+
+// The serve path must mark backend creation as a remote control (rc) request
+// so a request-supplied remote can't change process-wide config via global.*
+// options.
+func TestServeRemoteMarksRCRequest(t *testing.T) {
+	configfile.Install()
+	opt := newTestOpt()
+	opt.Serve = true
+	opt.NoAuth = true // allow inline remotes so we reach backend creation
+	opt.Template.Path = defaultTestTemplate
+	rcServer, err := newServer(context.Background(), &opt, http.NewServeMux())
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	original := fs.GetConfig(ctx).UserAgent
+	defer func() { fs.GetConfig(ctx).UserAgent = original }()
+
+	// serveRemote uses s.ctx, marked as an rc request, so global.* must not
+	// change the process-wide config.
+	rcServer.serveRemote(httptest.NewRecorder(), httptest.NewRequest("GET", "/file.txt", nil),
+		"file.txt", ":local,global.user_agent=rcservertest:"+testFs)
+	assert.Equal(t, original, fs.GetConfig(ctx).UserAgent,
+		"the serve path must not let global.* change the process-wide config")
 }
 
 func TestRC(t *testing.T) {
@@ -403,11 +604,17 @@ func TestRC(t *testing.T) {
 }
 `,
 	}, {
-		Name:     "core-gc",
-		URL:      "core/gc", // returns nil, nil so check it is made into {}
-		Method:   "POST",
-		Status:   http.StatusOK,
-		Expected: "{}\n",
+		Name:   "core-gc",
+		URL:    "core/gc", // now requires auth
+		Method: "POST",
+		Status: http.StatusForbidden,
+		Expected: `{
+	"error": "authentication must be set up on the rc server to use \"core/gc\" or the --rc-no-auth flag must be in use",
+	"input": {},
+	"path": "core/gc",
+	"status": 403
+}
+`,
 	}, {
 		Name:   "url-params",
 		URL:    "rc/noop?param1=potato&param2=sausage",
@@ -648,6 +855,7 @@ func TestServingRoot(t *testing.T) {
 	opt := newTestOpt()
 	opt.Serve = true
 	opt.Files = testFs
+	opt.NoAuth = true
 	testServer(t, tests, &opt)
 }
 
@@ -661,6 +869,53 @@ func TestServingRootNoFiles(t *testing.T) {
 	opt := newTestOpt()
 	opt.Serve = true
 	opt.Files = ""
+	opt.NoAuth = true
+	testServer(t, tests, &opt)
+}
+
+// On a server with no authentication configured and without --rc-no-auth the
+// remote listing must not disclose the configured remote names.
+func TestServingRootFailClosed(t *testing.T) {
+	forbidden := regexp.MustCompile(`"status": 403`)
+	tests := []testRun{{
+		Name:     "rootlist-star",
+		URL:      "*",
+		Status:   http.StatusForbidden,
+		Contains: forbidden,
+	}, {
+		Name:     "rootlist-empty",
+		URL:      "",
+		Status:   http.StatusForbidden,
+		Contains: forbidden,
+	}}
+	opt := newTestOpt()
+	opt.Serve = true
+	opt.Files = ""
+	testServer(t, tests, &opt)
+}
+
+// With authentication configured the remote listing is available to
+// authenticated requests only.
+func TestServingRootWithAuth(t *testing.T) {
+	const user, pass = "user", "pass"
+	tests := []testRun{{
+		Name:     "rootlist-authed",
+		URL:      "",
+		User:     user,
+		Pass:     pass,
+		Status:   http.StatusOK,
+		Contains: matchRemoteDirListing,
+	}, {
+		Name:     "rootlist-unauthed",
+		URL:      "",
+		Status:   http.StatusUnauthorized,
+		Contains: regexp.MustCompile(`Unauthorized`),
+	}}
+	opt := newTestOpt()
+	opt.Serve = true
+	opt.Files = ""
+	opt.Auth.BasicUser = user
+	opt.Auth.BasicPass = pass
 	testServer(t, tests, &opt)
 }
 
@@ -712,6 +967,136 @@ func TestAuthRequired(t *testing.T) {
 	"error": "authentication must be set up on the rc server to use \"rc/noopauth\" or the --rc-no-auth flag must be in use",
 	"input": {},
 	"path": "rc/noopauth",
+	"status": 403
+}
+`,
+	}}
+	opt := newTestOpt()
+	opt.Serve = false
+	opt.Files = ""
+	opt.NoAuth = false
+	testServer(t, tests, &opt)
+}
+
+func TestBodyLimitWithoutAuth(t *testing.T) {
+	bigBody := `{"payload":"` + strings.Repeat("A", maxUnauthenticatedBodySize) + `"}`
+	tooLarge := regexp.MustCompile(`(?s)"error": "failed to read input JSON: http: request body too large",\s*"input": null,.*"status": 413`)
+	tests := []testRun{{
+		Name:        "noAuthCall",
+		URL:         "rc/noop",
+		Method:      "POST",
+		Body:        bigBody,
+		ContentType: "application/json",
+		Status:      http.StatusRequestEntityTooLarge,
+		Contains:    tooLarge,
+	}, {
+		// Rejected before the body is read so nothing is echoed
+		Name:        "authCall",
+		URL:         "rc/noopauth",
+		Method:      "POST",
+		Body:        bigBody,
+		ContentType: "application/json",
+		Status:      http.StatusForbidden,
+		Expected: `{
+	"error": "authentication must be set up on the rc server to use \"rc/noopauth\" or the --rc-no-auth flag must be in use",
+	"input": {},
+	"path": "rc/noopauth",
+	"status": 403
+}
+`,
+	}, {
+		Name:        "unknownCall",
+		URL:         "rc/potato",
+		Method:      "POST",
+		Body:        `{"potato":1}`,
+		ContentType: "application/json",
+		Status:      http.StatusNotFound,
+		Expected: `{
+	"error": "couldn't find method \"rc/potato\"",
+	"input": {},
+	"path": "rc/potato",
+	"status": 404
+}
+`,
+	}, {
+		Name:        "form",
+		URL:         "rc/noop",
+		Method:      "POST",
+		Body:        "payload=" + strings.Repeat("A", maxUnauthenticatedBodySize),
+		ContentType: "application/x-www-form-urlencoded",
+		Status:      http.StatusRequestEntityTooLarge,
+		Contains:    regexp.MustCompile(`"error": "failed to parse form/URL parameters: http: request body too large"`),
+	}, {
+		Name:        "small",
+		URL:         "rc/noop",
+		Method:      "POST",
+		Body:        `{"potato":1}`,
+		ContentType: "application/json",
+		Status:      http.StatusOK,
+		Expected: `{
+	"potato": 1
+}
+`,
+	}}
+	opt := newTestOpt()
+	opt.Serve = false
+	opt.Files = ""
+	opt.NoAuth = false
+	testServer(t, tests, &opt)
+
+	// --rc-no-auth explicitly allows everything so isn't limited
+	bigOK := testRun{
+		Name:        "noAuthFlag",
+		URL:         "rc/noop",
+		Method:      "POST",
+		Body:        bigBody,
+		ContentType: "application/json",
+		Status:      http.StatusOK,
+		Contains:    regexp.MustCompile(`"payload": "AAAA`),
+	}
+	opt.NoAuth = true
+	testServer(t, []testRun{bigOK}, &opt)
+
+	// Authenticated requests aren't limited either
+	opt.NoAuth = false
+	opt.Auth.BasicUser = "user"
+	opt.Auth.BasicPass = "pass"
+	bigOK.Name = "withAuth"
+	bigOK.URL = "rc/noopauth"
+	bigOK.User = "user"
+	bigOK.Pass = "pass"
+	testServer(t, []testRun{bigOK}, &opt)
+}
+
+// job/status returns the output of any job so it must need
+// authentication, e.g. so an unauthenticated user can't read the
+// output of config/dump started with _async by an authenticated one.
+func TestJobAuthRequired(t *testing.T) {
+	tests := []testRun{{
+		Name:        "status",
+		URL:         "job/status",
+		Method:      "POST",
+		Body:        `{"jobid":1}`,
+		ContentType: "application/json",
+		Status:      http.StatusForbidden,
+		Expected: `{
+	"error": "authentication must be set up on the rc server to use \"job/status\" or the --rc-no-auth flag must be in use",
+	"input": {},
+	"path": "job/status",
+	"status": 403
+}
+`,
+	}, {
+		Name:        "list",
+		URL:         "job/list",
+		Method:      "POST",
+		Body:        `{}`,
+		ContentType: "application/json",
+		Status:      http.StatusForbidden,
+		Expected: `{
+	"error": "authentication must be set up on the rc server to use \"job/list\" or the --rc-no-auth flag must be in use",
+	"input": {},
+	"path": "job/list",
 	"status": 403
 }
 `,
@@ -789,6 +1174,33 @@ func TestRCAsync(t *testing.T) {
 		Status:      http.StatusOK,
 		Contains:    regexp.MustCompile(`(?s)\{.*\"jobid\":.*\}`),
 	}, {
+		Name:           "prefer-respond-async",
+		URL:            "rc/noop",
+		Method:         "POST",
+		ContentType:    "application/json",
+		Body:           `{ "_async":true }`,
+		RequestHeaders: map[string]string{"Prefer": "respond-async"},
+		Status:         http.StatusAccepted,
+		Contains:       regexp.MustCompile(`(?s)\{.*\"jobid\":.*\}`),
+	}, {
+		Name:           "prefer-without-async",
+		URL:            "rc/noop",
+		Method:         "POST",
+		ContentType:    "application/json",
+		Body:           `{}`,
+		RequestHeaders: map[string]string{"Prefer": "respond-async"},
+		Status:         http.StatusAccepted,
+		Contains:       regexp.MustCompile(`(?s)\{.*\"jobid\":.*\}`),
+	}, {
+		Name:           "prefer-respond-async-mixed",
+		URL:            "rc/noop",
+		Method:         "POST",
+		ContentType:    "application/json",
+		Body:           `{}`,
+		RequestHeaders: map[string]string{"Prefer": "wait=10, respond-async"},
+		Status:         http.StatusAccepted,
+		Contains:       regexp.MustCompile(`(?s)\{.*\"jobid\":.*\}`),
+	}, {
 		Name:        "bad",
 		URL:         "rc/noop",
 		Method:      "POST",
@@ -811,27 +1223,62 @@ func TestRCAsync(t *testing.T) {
 	testServer(t, tests, &opt)
 }
 
-// Check the debug handlers are attached
+// The debug/pprof handlers expose the process command line, heap and
+// goroutine dumps, so require auth.
 func TestRCDebug(t *testing.T) {
-	tests := []testRun{{
+	index := testRun{
 		Name:        "index",
 		URL:         "debug/pprof/",
 		Method:      "GET",
 		ContentType: "text/html",
 		Status:      http.StatusOK,
 		Contains:    regexp.MustCompile(`Types of profiles available`),
-	}, {
+	}
+	goroutines := testRun{
 		Name:        "goroutines",
 		URL:         "debug/pprof/goroutine?debug=1",
 		Method:      "GET",
 		ContentType: "text/html",
 		Status:      http.StatusOK,
 		Contains:    regexp.MustCompile(`goroutine profile`),
-	}}
-	opt := newTestOpt()
-	opt.Serve = true
-	opt.Files = ""
-	testServer(t, tests, &opt)
+	}
+
+	// With --rc-no-auth the debug handlers are attached and open
+	t.Run("NoAuth", func(t *testing.T) {
+		opt := newTestOpt()
+		opt.Serve = true
+		opt.Files = ""
+		opt.NoAuth = true
+		testServer(t, []testRun{index, goroutines}, &opt)
+	})
+
+	// With auth configured the debug handlers are attached but require credentials
+	t.Run("WithAuth", func(t *testing.T) {
+		authed := index
+		authed.User, authed.Pass = "user", "pass"
+		unauthed := index
+		unauthed.Name = "index-no-credentials"
+		unauthed.Status = http.StatusUnauthorized
+		unauthed.Contains = regexp.MustCompile(`Unauthorized`)
+		opt := newTestOpt()
+		opt.Serve = true
+		opt.Files = ""
+		opt.Auth.BasicUser = "user"
+		opt.Auth.BasicPass = "pass"
+		testServer(t, []testRun{authed, unauthed}, &opt)
+	})
+
+	// On a default unauthenticated server the debug handlers must not be
+	// mounted, so they bypass nothing - they simply aren't there
+	t.Run("FailClosed", func(t *testing.T) {
+		blocked := index
+		blocked.Status = http.StatusNotFound
+		blocked.Contains = regexp.MustCompile(`Not Found`)
+		opt := newTestOpt()
+		opt.Serve = true
+		opt.Files = ""
+		testServer(t, []testRun{blocked}, &opt)
+	})
 }
 
 func TestServeModTime(t *testing.T) {
@@ -847,6 +1294,7 @@ func TestServeModTime(t *testing.T) {
 	opt := newTestOpt()
 	opt.Serve = true
 	opt.Template.Path = "testdata/golden/testmodtime.html"
+	opt.NoAuth = true
 
 	tests := []testRun{{
 		Name:     "modtime",

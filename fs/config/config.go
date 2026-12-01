@@ -11,19 +11,22 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mitchellh/go-homedir"
 
-	"github.com/Somebodybro/rclone-WA-proto/fs"
-	"github.com/Somebodybro/rclone-WA-proto/fs/cache"
-	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
-	"github.com/Somebodybro/rclone-WA-proto/fs/config/obscure"
-	"github.com/Somebodybro/rclone-WA-proto/fs/fspath"
-	"github.com/Somebodybro/rclone-WA-proto/fs/rc"
-	"github.com/Somebodybro/rclone-WA-proto/lib/file"
-	"github.com/Somebodybro/rclone-WA-proto/lib/random"
+	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/cache"
+	"github.com/rclone/rclone/fs/config/configmap"
+	"github.com/rclone/rclone/fs/config/obscure"
+	"github.com/rclone/rclone/fs/fspath"
+	"github.com/rclone/rclone/fs/rc"
+	"github.com/rclone/rclone/lib/file"
+	"github.com/rclone/rclone/lib/random"
+	"github.com/rclone/rclone/lib/terminal"
 )
 
 const (
@@ -118,7 +121,9 @@ var (
 	configPath string
 	cacheDir   string
 	data       Storage
-	dataLoaded bool
+
+	dataLoadedMu sync.Mutex
+	dataLoaded   bool
 )
 
 func init() {
@@ -341,6 +346,9 @@ func SetConfigPath(path string) (err error) {
 // SetData sets new config file storage
 func SetData(newData Storage) {
 	// If no config file, use in-memory config (which is the default)
+	dataLoadedMu.Lock()
+	defer dataLoadedMu.Unlock()
+
 	if configPath == "" {
 		return
 	}
@@ -358,6 +366,10 @@ var ErrorConfigFileNotFound = errors.New("config file not found")
 
 // LoadedData ensures the config file storage is loaded and returns it
 func LoadedData() Storage {
+
+	dataLoadedMu.Lock()
+	defer dataLoadedMu.Unlock()
+
 	if !dataLoaded {
 		// Set RCLONE_CONFIG_DIR for backend config and subprocesses
 		// If empty configPath (in-memory only) the value will be "."
@@ -565,7 +577,10 @@ func updateRemote(ctx context.Context, name string, keyValues rc.Params, opt Upd
 	}
 
 	choices := configmap.Simple{}
+	ephemeral := configmap.Simple{}
 	m := fs.ConfigMap(ri.Prefix, ri.Options, name, nil)
+	// The user may set keys which aren't backend options
+	userM := fs.ConfigMap(ri.Prefix, nil, name, nil)
 
 	// Set the config
 	for k, v := range keyValues {
@@ -587,8 +602,20 @@ func updateRemote(ctx context.Context, name string, keyValues rc.Params, opt Upd
 		}
 		choices.Set(k, vStr)
 		if !strings.HasPrefix(k, fs.ConfigKeyEphemeralPrefix) {
-			m.Set(k, vStr)
+			userM.Set(k, vStr)
+		} else {
+			ephemeral.Set(k, vStr)
 		}
+	}
+	// A token passed in is the one to keep, so don't offer to replace it
+	if _, ok := keyValues[ConfigToken]; ok {
+		if _, ok := choices.Get("config_refresh_token"); !ok {
+			choices.Set("config_refresh_token", "false")
+		}
+	}
+	// Add a getter to make sure ephemeral config is still visible
+	if len(ephemeral) > 0 {
+		m.AddGetter(ephemeral, configmap.PriorityNormal)
 	}
 	if opt.Edit {
 		choices[fs.ConfigEdit] = "true"
@@ -661,6 +688,32 @@ func PasswordRemote(ctx context.Context, name string, keyValues rc.Params) error
 	return err
 }
 
+// UnsetRemote removes the named keys from the remote of name.
+//
+// It returns the keys that were actually removed - keys that didn't
+// exist are silently ignored. It returns an error if the remote
+// doesn't exist or if an attempt is made to unset the "type" key.
+func UnsetRemote(name string, keys ...string) (removed []string, err error) {
+	err = fspath.CheckConfigName(name)
+	if err != nil {
+		return nil, err
+	}
+	if GetValue(name, "type") == "" {
+		return nil, fmt.Errorf("remote %q doesn't exist", name)
+	}
+	if slices.Contains(keys, "type") {
+		return nil, errors.New(`can't unset the "type" of a remote - use "config delete" to remove the whole remote`)
+	}
+	for _, key := range keys {
+		if FileDeleteKey(name, key) {
+			removed = append(removed, key)
+		}
+	}
+	SaveConfig()
+	cache.ClearConfig(name) // remove any remotes based on this config from the cache
+	return removed, nil
+}
+
 // JSONListProviders prints all the providers and options in JSON format
 func JSONListProviders() error {
 	b, err := json.MarshalIndent(fs.Registry, "", "    ")
@@ -672,6 +725,23 @@ func JSONListProviders() error {
 		return fmt.Errorf("failed to write providers list: %w", err)
 	}
 	return nil
+}
+
+// colorizeTier applies a color based on level of support
+func colorizeTier(tier string) string {
+	var color string
+	switch tier {
+	case "Tier 1", "Tier 2":
+		color = terminal.GreenBg
+	case "Tier 3":
+		color = terminal.YellowBg
+	case "Tier 4", "Tier 5":
+		color = terminal.RedBg
+	default:
+		return tier
+	}
+
+	return terminal.BlackFg + color + tier + terminal.Reset
 }
 
 // fsOption returns an Option describing the possible remotes
@@ -688,7 +758,7 @@ func fsOption() *fs.Option {
 		}
 		example := fs.OptionExample{
 			Value: item.Name,
-			Help:  item.Description,
+			Help:  item.Description + " - " + colorizeTier(item.Overview.Tier),
 		}
 		o.Examples = append(o.Examples, example)
 	}

@@ -3,20 +3,27 @@
 package fs
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"testing"
 
 	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
 )
 
 // A configmap.Getter to read from the environment RCLONE_CONFIG_backend_option_name
-type configEnvVars string
+type configEnvVars struct {
+	configName string
+	options    Options
+}
 
 // Get a config item from the environment variables if possible
-func (configName configEnvVars) Get(key string) (value string, ok bool) {
-	envKey := ConfigToEnv(string(configName), key)
+func (c configEnvVars) Get(key string) (value string, ok bool) {
+	envKey := ConfigToEnv(c.configName, key)
 	value, ok = os.LookupEnv(envKey)
 	if ok {
-		Debugf(nil, "Setting %s=%q for %q from environment variable %s", key, value, configName, envKey)
+		opt := c.options.Get(key)
+		Debugf(nil, "Setting %s=%s for %q from environment variable %s", key, RedactOptionValue(GetConfig(context.Background()), opt, value), c.configName, envKey)
 	}
 	return value, ok
 }
@@ -41,13 +48,13 @@ func (oev optionEnvVars) Get(key string) (value string, ok bool) {
 	}
 	value, ok = os.LookupEnv(envKey)
 	if ok {
-		Debugf(nil, "Setting %s %s=%q from environment variable %s", oev.prefix, key, value, envKey)
+		Debugf(nil, "Setting %s %s=%s from environment variable %s", oev.prefix, key, RedactOptionValue(GetConfig(context.Background()), opt, value), envKey)
 	} else if opt.NoPrefix {
 		// For options with NoPrefix set, check without prefix too
 		envKey := OptionToEnv(key)
 		value, ok = os.LookupEnv(envKey)
 		if ok {
-			Debugf(nil, "Setting %s=%q for %s from environment variable %s", key, value, oev.prefix, envKey)
+			Debugf(nil, "Setting %s=%s for %s from environment variable %s", key, RedactOptionValue(GetConfig(context.Background()), opt, value), oev.prefix, envKey)
 		}
 	}
 	return value, ok
@@ -64,19 +71,46 @@ type regInfoValues struct {
 // the default values
 func (r *regInfoValues) Get(key string) (value string, ok bool) {
 	opt := r.options.Get(key)
-	if opt != nil && (r.useDefault || !opt.IsDefault()) {
+	// Return the value if it was explicitly set (e.g. a flag on the
+	// command line, even when equal to the default) or if it differs
+	// from the default (e.g. loaded from the environment as a flag
+	// default by installFlag).
+	if opt != nil && (r.useDefault || opt.IsSet() || !opt.IsDefault()) {
 		return opt.String(), true
 	}
 	return "", false
 }
 
-// A configmap.Setter to read from the config file
-type setConfigFile string
+// A configmap.Setter to write to the config file
+type setConfigFile struct {
+	section string
+	options Options // if set, keys written must be one of these
+}
 
 // Set a config item into the config file
-func (section setConfigFile) Set(key, value string) {
+//
+// The item is only saved if the remote is defined in the config file,
+// so remotes defined on the fly or with environment variables aren't
+// written to it.
+//
+// Writing a key which isn't in options is an internal error as it
+// won't be redacted or settable with flags or environment variables.
+// It panics in tests so these are caught.
+func (s setConfigFile) Set(key, value string) {
+	section := s.section
+	if s.options != nil && s.options.Get(key) == nil {
+		msg := fmt.Sprintf("internal error: saving config %q in section %q which has no config option", key, section)
+		if testing.Testing() {
+			panic(msg)
+		}
+		Errorf(nil, "%s", msg)
+	}
+	if !ConfigFileHasSection(section) {
+		Debugf(nil, "Not saving config %q as section %q is not in the config file", key, section)
+		return
+	}
 	Debugf(nil, "Saving config %q in section %q of the config file", key, section)
-	err := ConfigFileSet(string(section), key, value)
+	err := ConfigFileSet(section, key, value)
 	if err != nil {
 		Errorf(nil, "Failed saving config %q in section %q of the config file: %v", key, section, err)
 	}
@@ -121,7 +155,7 @@ func ConfigMap(prefix string, options Options, configName string, connectionStri
 
 	// remote specific environment vars
 	if configName != "" {
-		config.AddGetter(configEnvVars(configName), configmap.PriorityNormal)
+		config.AddGetter(configEnvVars{configName: configName, options: options}, configmap.PriorityNormal)
 	}
 
 	// backend specific environment vars
@@ -140,6 +174,6 @@ func ConfigMap(prefix string, options Options, configName string, connectionStri
 	}
 
 	// Set Config
-	config.AddSetter(setConfigFile(configName))
+	config.AddSetter(setConfigFile{section: configName, options: options})
 	return config
 }

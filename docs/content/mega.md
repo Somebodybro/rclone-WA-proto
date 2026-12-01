@@ -90,7 +90,7 @@ List all the files in your Mega
 rclone ls remote:
 ```
 
-To copy a local directory to an Mega directory called backup
+To copy a local directory to a Mega directory called backup
 
 ```console
 rclone copy /home/source remote:backup
@@ -246,28 +246,6 @@ Properties:
 ### Advanced options
 
 Here are the Advanced options specific to mega (Mega).
-
-#### --mega-session-id
-
-Session (internal use only)
-
-Properties:
-
-- Config:      session_id
-- Env Var:     RCLONE_MEGA_SESSION_ID
-- Type:        string
-- Required:    false
-
-#### --mega-master-key
-
-Master key (internal use only)
-
-Properties:
-
-- Config:      master_key
-- Env Var:     RCLONE_MEGA_MASTER_KEY
-- Type:        string
-- Required:    false
 
 #### --mega-debug
 

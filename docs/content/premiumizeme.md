@@ -88,7 +88,7 @@ List all the files in your premiumize.me
 rclone ls remote:
 ```
 
-To copy a local directory to an premiumize.me directory called backup
+To copy a local directory to a premiumize.me directory called backup
 
 ```console
 rclone copy /home/source remote:backup
@@ -141,20 +141,6 @@ Properties:
 
 - Config:      client_secret
 - Env Var:     RCLONE_PREMIUMIZEME_CLIENT_SECRET
-- Type:        string
-- Required:    false
-
-#### --premiumizeme-api-key
-
-API Key.
-
-This is not normally used - use oauth instead.
-
-
-Properties:
-
-- Config:      api_key
-- Env Var:     RCLONE_PREMIUMIZEME_API_KEY
 - Type:        string
 - Required:    false
 

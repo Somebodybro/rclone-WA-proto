@@ -6,19 +6,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
-	"github.com/Somebodybro/rclone-WA-proto/cmd/bisync/bilib"
-	"github.com/Somebodybro/rclone-WA-proto/fs"
-	"github.com/Somebodybro/rclone-WA-proto/fs/accounting"
-	"github.com/Somebodybro/rclone-WA-proto/fs/hash"
-	"github.com/Somebodybro/rclone-WA-proto/fs/operations"
-	"github.com/Somebodybro/rclone-WA-proto/fstest"
-	"github.com/Somebodybro/rclone-WA-proto/lib/readers"
+	"github.com/rclone/rclone/cmd/bisync/bilib"
+	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/accounting"
+	"github.com/rclone/rclone/fs/hash"
+	"github.com/rclone/rclone/fs/operations"
+	"github.com/rclone/rclone/fstest"
+	"github.com/rclone/rclone/fstest/mockfs"
+	"github.com/rclone/rclone/fstest/mockobject"
+	"github.com/rclone/rclone/lib/readers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -293,6 +300,28 @@ func TestParseSumFile(t *testing.T) {
 		{"7", " \t", " file7 ", false},
 		{"", "  ", "file8", false},
 		{"", "", "file9", false},
+		{"10", "  ", "ファイル10", true},
+		{"#", "  ", "comment11", false},
+		{";", " *", "comment12", false},
+		{"13", " ?SHA1*", "file13", true},
+		{"14", " ?sha1 ", "file14", true},
+		{"15", " ?MD5*", "file15", false},
+		{"16", " *", "file16", false},
+		{"17", " ?SHA1*", "file16", true},
+		{"18", " ?SHA1*", "file18", true},
+		{"19", " *", "file18", false},
+		{"20", " ?*", "file20", false},
+		{"21", "  ", strings.Repeat("dir/", 1100) + "file21", true},
+	}
+
+	encodings := []struct {
+		name string
+		enc  encoding.Encoding
+	}{
+		{"UTF-8", encoding.Nop},
+		{"UTF-8 with BOM", unicode.UTF8BOM},
+		{"UTF-16LE with BOM", unicode.UTF16(unicode.LittleEndian, unicode.UseBOM)},
+		{"UTF-16BE with BOM", unicode.UTF16(unicode.BigEndian, unicode.UseBOM)},
 	}
 
 	for _, eol := range []string{"\n", "\r\n"} {
@@ -305,18 +334,60 @@ func TestParseSumFile(t *testing.T) {
 			}
 		}
 
-		_ = r.WriteObject(ctx, sumFile, data.String(), t1)
-		file := fstest.NewObject(ctx, t, r.Fremote, sumFile)
-		sums, err := operations.ParseSumFile(ctx, file)
-		assert.NoError(t, err)
+		for _, e := range encodings {
+			content, err := e.enc.NewEncoder().String(data.String())
+			require.NoError(t, err)
 
-		assert.Equal(t, wantNum, len(sums))
-		for _, s := range samples {
-			if s.ok {
-				assert.Equal(t, s.hash, sums[s.name])
+			_ = r.WriteObject(ctx, sumFile, content, t1)
+			file := fstest.NewObject(ctx, t, r.Fremote, sumFile)
+			sums, err := operations.ParseSumFile(ctx, file, hash.SHA1)
+			assert.NoError(t, err)
+
+			assert.Equal(t, wantNum, len(sums), "%s %q", e.name, eol)
+			for _, s := range samples {
+				if s.ok {
+					assert.Equal(t, s.hash, sums[s.name], "%s %q", e.name, eol)
+				}
 			}
 		}
 	}
+
+	// The last line doesn't need a line ending
+	_ = r.WriteObject(ctx, sumFile, "1  file1\n2  file2", t1)
+	file := fstest.NewObject(ctx, t, r.Fremote, sumFile)
+	sums, err := operations.ParseSumFile(ctx, file, hash.SHA1)
+	require.NoError(t, err)
+	assert.Equal(t, operations.HashSums{"file1": "1", "file2": "2"}, sums)
+
+	// A leading backslash marks an escaped file name, as written by GNU md5sum
+	_ = r.WriteObject(ctx, sumFile, strings.Join([]string{
+		`\1  dir\\file1`,
+		`\2 *a\nb\rc`,
+		`\4  invalid\x`,
+		`\5  invalid\`,
+	}, "\n"), t1)
+	file = fstest.NewObject(ctx, t, r.Fremote, sumFile)
+	sums, err = operations.ParseSumFile(ctx, file, hash.SHA1)
+	require.NoError(t, err)
+	assert.Equal(t, operations.HashSums{`dir\file1`: "1", "a\nb\rc": "2"}, sums)
+
+	// Paths are cleaned, and an unescaped backslash is a path separator on Windows
+	_ = r.WriteObject(ctx, sumFile, strings.Join([]string{
+		`1  ./file1`,
+		`2  /dir/file2`,
+		`3  dir//file3`,
+		`4 *dir\file4`,
+		`\5  dir\\file5`,
+	}, "\n"), t1)
+	file = fstest.NewObject(ctx, t, r.Fremote, sumFile)
+	sums, err = operations.ParseSumFile(ctx, file, hash.SHA1)
+	require.NoError(t, err)
+	want := operations.HashSums{"file1": "1", "dir/file2": "2", "dir/file3": "3", `dir\file4`: "4", `dir\file5`: "5"}
+	if runtime.GOOS == "windows" {
+		delete(want, `dir\file4`)
+		want["dir/file4"] = "4"
+	}
+	assert.Equal(t, want, sums)
 }
 
 func testCheckSum(t *testing.T, download bool) {
@@ -539,6 +610,120 @@ func TestCheckSum(t *testing.T) {
 
 func TestCheckSumDownload(t *testing.T) {
 	testCheckSum(t, true)
+}
+
+// hashProbe records how many hashing operations are running at once. Each
+// operation blocks until want of them are in flight, or until the deadline
+// expires so a serial implementation finishes instead of deadlocking.
+type hashProbe struct {
+	mu       sync.Mutex
+	inFlight int
+	max      int
+	want     int
+	once     sync.Once
+	reached  chan struct{}
+	timedOut chan struct{}
+}
+
+func newHashProbe(t *testing.T, want int, deadline time.Duration) *hashProbe {
+	p := &hashProbe{
+		want:     want,
+		reached:  make(chan struct{}),
+		timedOut: make(chan struct{}),
+	}
+	timer := time.AfterFunc(deadline, func() { close(p.timedOut) })
+	t.Cleanup(func() { timer.Stop() })
+	return p
+}
+
+func (p *hashProbe) enter() {
+	p.mu.Lock()
+	p.inFlight++
+	p.max = max(p.max, p.inFlight)
+	full := p.inFlight >= p.want
+	p.mu.Unlock()
+	if full {
+		p.once.Do(func() { close(p.reached) })
+	}
+	select {
+	case <-p.reached:
+	case <-p.timedOut:
+	}
+}
+
+func (p *hashProbe) leave() {
+	p.mu.Lock()
+	p.inFlight--
+	p.mu.Unlock()
+}
+
+func (p *hashProbe) maxInFlight() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.max
+}
+
+// probeObject is an object whose hashing is instrumented by a hashProbe
+type probeObject struct {
+	*mockobject.ContentMockObject
+	probe *hashProbe
+}
+
+func (o *probeObject) Hash(ctx context.Context, ht hash.Type) (string, error) {
+	o.probe.enter()
+	defer o.probe.leave()
+	return o.ContentMockObject.Hash(ctx, ht)
+}
+
+func (o *probeObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
+	o.probe.enter()
+	defer o.probe.leave()
+	return o.ContentMockObject.Open(ctx, options...)
+}
+
+func testCheckSumConcurrency(t *testing.T, download bool) {
+	const (
+		checkers = 2
+		numFiles = 4
+		sumFile  = "test.sum"
+	)
+	hashType := hash.MD5
+
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.Checkers = checkers
+	probe := newHashProbe(t, checkers, 10*time.Second)
+
+	f, err := mockfs.NewFs(ctx, "checkSum", "checkSum", nil)
+	require.NoError(t, err)
+	fsrc := f.(*mockfs.Fs)
+	fsrc.SetHashes(hash.NewHashSet(hashType))
+
+	sums := &bytes.Buffer{}
+	for i := range numFiles {
+		remote := fmt.Sprintf("file%d", i)
+		o := mockobject.New(remote).WithContent([]byte("contents of "+remote), mockobject.SeekModeNone)
+		sum, err := o.Hash(ctx, hashType)
+		require.NoError(t, err)
+		_, _ = fmt.Fprintf(sums, "%s  %s\n", sum, remote)
+		fsrc.AddObject(&probeObject{ContentMockObject: o, probe: probe})
+	}
+
+	f, err = mockfs.NewFs(ctx, "sums", "sums", nil)
+	require.NoError(t, err)
+	fsum := f.(*mockfs.Fs)
+	fsum.AddObject(mockobject.New(sumFile).WithContent(sums.Bytes(), mockobject.SeekModeNone))
+
+	opt := operations.CheckOpt{Combined: new(bytes.Buffer)}
+	require.NoError(t, operations.CheckSum(ctx, fsrc, fsum, sumFile, hashType, &opt, download))
+	assert.Equal(t, checkers, probe.maxInFlight(), "hashing was not run --checkers at a time")
+}
+
+func TestCheckSumConcurrency(t *testing.T) {
+	testCheckSumConcurrency(t, false)
+}
+
+func TestCheckSumDownloadConcurrency(t *testing.T) {
+	testCheckSumConcurrency(t, true)
 }
 
 func TestApplyTransforms(t *testing.T) {

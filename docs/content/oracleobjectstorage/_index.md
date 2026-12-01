@@ -610,7 +610,7 @@ Properties:
 - Config:      encoding
 - Env Var:     RCLONE_OOS_ENCODING
 - Type:        Encoding
-- Default:     Slash,InvalidUtf8,Dot
+- Default:     Slash,CrLf,InvalidUtf8,Dot
 
 #### --oos-leave-parts-on-error
 
@@ -747,6 +747,27 @@ Properties:
     - None
   - "AES256"
     - AES256
+
+#### --oos-decompress
+
+If set this will decompress gzip encoded objects.
+
+It is possible to upload objects to object storage with
+"Content-Encoding: gzip" set. Normally rclone will download these
+files as compressed objects.
+
+If this flag is set then rclone will decompress these files with
+"Content-Encoding: gzip" as they are received. This means that rclone
+can't check the size and hash but the file contents will be
+decompressed.
+
+
+Properties:
+
+- Config:      decompress
+- Env Var:     RCLONE_OOS_DECOMPRESS
+- Type:        bool
+- Default:     false
 
 #### --oos-description
 

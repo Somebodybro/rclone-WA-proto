@@ -30,6 +30,8 @@ as described [below](#traditional):
 - MediaMarkt
   - MediaMarkt Cloud (mediamarkt.jottacloud.com)
   - Let's Go Cloud (letsgo.jotta.cloud)
+- Phonero
+  - Phonero Sky (sky.phonero.no)
 
 Paths are specified as `remote:path`
 
@@ -53,7 +55,7 @@ also refresh token, and invalidates the existing refresh token, the one that
 was supplied. It keeps track of the history of refresh tokens, sometimes
 referred to as a token family, descending from the original refresh token that
 was issued after the initial authentication. This is used to detect any
-attempts at reusing old refresh tokens, and trigger an immedate invalidation of
+attempts at reusing old refresh tokens, and trigger an immediate invalidation of
 the current refresh token, and effectively the entire refresh token family.
 
 When the current refresh token has been invalidated, next time rclone tries to
@@ -292,7 +294,7 @@ List all the files in your Jottacloud
 rclone ls remote:
 ```
 
-To copy a local directory to an Jottacloud directory called backup
+To copy a local directory to a Jottacloud directory called backup
 
 ```console
 rclone copy /home/source remote:backup
@@ -555,7 +557,7 @@ Properties:
 - Config:      encoding
 - Env Var:     RCLONE_JOTTACLOUD_ENCODING
 - Type:        Encoding
-- Default:     Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,Del,Ctl,InvalidUtf8,Dot
+- Default:     Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,Percent,Del,Ctl,InvalidUtf8,Dot
 
 #### --jottacloud-description
 

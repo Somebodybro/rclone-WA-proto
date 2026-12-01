@@ -8,18 +8,17 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Somebodybro/rclone-WA-proto/cmd"
-	"github.com/Somebodybro/rclone-WA-proto/cmd/serve"
-	"github.com/Somebodybro/rclone-WA-proto/cmd/serve/proxy"
-	"github.com/Somebodybro/rclone-WA-proto/cmd/serve/proxy/proxyflags"
-	"github.com/Somebodybro/rclone-WA-proto/fs"
-	"github.com/Somebodybro/rclone-WA-proto/fs/config/configstruct"
-	"github.com/Somebodybro/rclone-WA-proto/fs/config/flags"
-	"github.com/Somebodybro/rclone-WA-proto/fs/rc"
-	"github.com/Somebodybro/rclone-WA-proto/lib/systemd"
-	"github.com/Somebodybro/rclone-WA-proto/vfs"
-	"github.com/Somebodybro/rclone-WA-proto/vfs/vfscommon"
-	"github.com/Somebodybro/rclone-WA-proto/vfs/vfsflags"
+	"github.com/rclone/rclone/cmd"
+	"github.com/rclone/rclone/cmd/serve"
+	"github.com/rclone/rclone/cmd/serve/proxy"
+	"github.com/rclone/rclone/cmd/serve/proxy/proxyflags"
+	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/config/flags"
+	"github.com/rclone/rclone/fs/rc"
+	"github.com/rclone/rclone/lib/systemd"
+	"github.com/rclone/rclone/vfs"
+	"github.com/rclone/rclone/vfs/vfscommon"
+	"github.com/rclone/rclone/vfs/vfsflags"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -42,9 +41,10 @@ var OptionsInfo = fs.Options{{
 	Default: "",
 	Help:    "User name for authentication",
 }, {
-	Name:    "pass",
-	Default: "",
-	Help:    "Password for authentication",
+	Name:      "pass",
+	Default:   "",
+	Help:      "Password for authentication",
+	Sensitive: true,
 }, {
 	Name:    "no_auth",
 	Default: false,
@@ -86,19 +86,19 @@ func init() {
 	serve.AddRc("sftp", func(ctx context.Context, f fs.Fs, in rc.Params) (serve.Handle, error) {
 		// Read VFS Opts
 		var vfsOpt = vfscommon.Opt // set default opts
-		err := configstruct.SetAny(in, &vfsOpt)
+		err := rc.ParseOptions(in, "vfsOpt", &vfsOpt)
 		if err != nil {
 			return nil, err
 		}
 		// Read Proxy Opts
 		var proxyOpt = proxy.Opt // set default opts
-		err = configstruct.SetAny(in, &proxyOpt)
+		err = rc.ParseOptions(in, "proxyOpt", &proxyOpt)
 		if err != nil {
 			return nil, err
 		}
 		// Read opts
 		var opt = Opt // set default opts
-		err = configstruct.SetAny(in, &opt)
+		err = rc.ParseOptions(in, "opt", &opt)
 		if err != nil {
 			return nil, err
 		}

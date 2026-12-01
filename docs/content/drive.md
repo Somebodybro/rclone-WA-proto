@@ -27,69 +27,118 @@ This will guide you through an interactive setup process:
 ```text
 No remotes found, make a new one?
 n) New remote
-r) Rename remote
-c) Copy remote
 s) Set configuration password
 q) Quit config
-n/r/c/s/q> n
+n/s/q> n
+
+Enter name for new remote.
 name> remote
+
+Option Storage.
 Type of storage to configure.
-Choose a number from below, or type in your own value
+Choose a number from below, or type in your own value.
 [snip]
 XX / Google Drive
-   \ "drive"
+   \ (drive)
 [snip]
 Storage> drive
-Google Application Client Id - leave blank normally.
+
+Option client_id.
+Google Application Client Id
+Leave blank to use rclone's shared client_id, or if you are using a service account.
+The shared client_id is being retired and will stop working during 2026, so creating your own is now strongly recommended.
+See https://rclone.org/drive/#making-your-own-client-id for how to create your own.
+Enter a value. Press Enter to leave empty.
 client_id>
-Google Application Client Secret - leave blank normally.
+
+Option client_secret.
+Google Application Client Secret
+Leave blank to use rclone's shared client_id, or if you are using a service account.
+If you created your own client_id then enter its client secret here.
+Enter a value. Press Enter to leave empty.
 client_secret>
-Scope that rclone should use when requesting access from drive.
-Choose a number from below, or type in your own value
+
+Option scope.
+Comma separated list of scopes that rclone should use when requesting access from drive.
+Choose a number from below, or type in your own value.
+Press Enter to leave empty.
  1 / Full access all files, excluding Application Data Folder.
-   \ "drive"
+   \ (drive)
  2 / Read-only access to file metadata and file contents.
-   \ "drive.readonly"
+   \ (drive.readonly)
    / Access to files created by rclone only.
  3 | These are visible in the drive website.
    | File authorization is revoked when the user deauthorizes the app.
-   \ "drive.file"
+   \ (drive.file)
    / Allows read and write access to the Application Data folder.
  4 | This is not visible in the drive website.
-   \ "drive.appfolder"
+   \ (drive.appfolder)
    / Allows read-only access to file metadata but
  5 | does not allow any access to read or download file content.
-   \ "drive.metadata.readonly"
+   \ (drive.metadata.readonly)
 scope> 1
-Service Account Credentials JSON file path - needed only if you want use SA instead of interactive login.
+
+Option service_account_file.
+Service Account Credentials JSON file path.
+Leave blank normally.
+Needed only if you want use SA instead of interactive login.
+Leading `~` will be expanded in the file name as will environment variables such as `${RCLONE_CONFIG_DIR}`.
+Enter a value. Press Enter to leave empty.
 service_account_file>
-Remote config
+
+Edit advanced config?
+y) Yes
+n) No (default)
+y/n> n
+
+rclone's shared Google Drive client_id is being retired and will stop working during 2026.
+Create your own to avoid interruption: https://rclone.org/drive/#making-your-own-client-id
+
+Continue using the shared client_id anyway?
+y) Yes
+n) No (default)
+y/n> n
+
+Option client_id.
+Google Application Client Id
+Enter a value.
+client_id> 1234567890-abcdefghijklmnop.apps.googleusercontent.com
+
+Option client_secret.
+Google Application Client Secret
+Enter a value.
+client_secret> GOCSPX-your-client-secret
+
 Use web browser to automatically authenticate rclone with remote?
  * Say Y if the machine running rclone has a web browser you can use
  * Say N if running rclone on a (remote) machine without web browser access
 If not sure try Y. If Y failed, try N.
-y) Yes
+
+y) Yes (default)
 n) No
 y/n> y
+
 If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth
 Log in and authorize rclone for access
 Waiting for code...
 Got code
+
 Configure this as a Shared Drive (Team Drive)?
+
 y) Yes
-n) No
+n) No (default)
 y/n> n
+
 Configuration complete.
 Options:
-type: drive
-- client_id:
-- client_secret:
+- type: drive
 - scope: drive
-- root_folder_id:
-- service_account_file:
+- client_id: 1234567890-abcdefghijklmnop.apps.googleusercontent.com
+- client_secret: GOCSPX-your-client-secret
 - token: {"access_token":"XXX","token_type":"Bearer","refresh_token":"XXX","expiry":"2014-03-16T13:57:58.955387075Z"}
+- team_drive:
 Keep this "remote" remote?
-y) Yes this is OK
+y) Yes this is OK (default)
 e) Edit this remote
 d) Delete this remote
 y/e/d> y
@@ -157,16 +206,27 @@ folders it creates.
 So if you uploaded files to drive via the web interface (or any other
 means) they will not be visible to rclone.
 
-This can be useful if you are using rclone to backup data and you want
-to be sure confidential data on your drive is not visible to rclone.
-
 Files created with this scope are visible in the web interface.
+
+Access is tied to the client_id used to create the files, not to your
+account. If you deauthorize the app or its client_id is revoked,
+rclone loses access to these files. If you change client_id, for
+example when [making your own client_id](#making-your-own-client-id),
+rclone will not see the files created with the previous one, although
+they remain visible in the web interface. A sync may then upload them
+again as duplicates. If you later switch to the `drive` scope, you can
+remove these with `rclone dedupe`.
 
 #### drive.appfolder
 
 This gives rclone its own private area to store files.  Rclone will
 not be able to see any other files on your drive and you won't be able
 to see rclone's files from the web interface either.
+
+As with `drive.file`, these files are tied to the client_id. If it is
+revoked, rclone can no longer access them, and as they aren't shown in
+the web interface they cannot be reached any other way. If you change
+it, switch back to the original client_id to regain access.
 
 #### drive.metadata.readonly
 
@@ -186,9 +246,14 @@ correct root to use itself.
 However you can set this to restrict rclone to a specific folder
 hierarchy or to access data within the "Computers" tab on the drive
 web interface (where files from Google's Backup and Sync desktop
-program go).
+program go). However, this is not the easiest method. 
+Instead, you can create a shortcut to a folder in "Computers" and 
+place it in "My Drive." To do so, right-click the folder, select 
+"Organize", and then choose "Add shortcut" in the Google Drive web interface. 
+Once you add the shortcut to "My Drive," rclone will display the folder, allowing you to interact with it.
+See also [Shortcuts](#shortcuts). 
 
-In order to do this you will have to find the `Folder ID` of the
+If, however, you choose to change your root folder, you will have to find the `Folder ID` of the
 directory you wish rclone to display.  This will be the last segment
 of the URL when you open the relevant folder in the drive web
 interface.
@@ -199,7 +264,11 @@ in the browser, then you use `1XyfxxxxxxxxxxxxxxxxxxxxxxxxxKHCh` as
 the `root_folder_id` in the config.
 
 **NB** folders under the "Computers" tab seem to be read only (drive
-gives a 500 error) when using rclone.
+gives a 500 error) when using rclone, but they are also read-only in the Google Drive web interface, 
+likely because this folder is managed by the Google Drive Desktop tool.
+Top-level folders in "Computers" are read-only, but you can interact 
+with folders contained within them using rclone.
+These are the folders for which you can create a shortcut as well, as described above.
 
 There doesn't appear to be an API to discover the folder IDs of the
 "Computers" tab - please contact us if you know otherwise!
@@ -474,9 +543,14 @@ used to create shortcuts.
 Shortcuts can be completely ignored with the `--drive-skip-shortcuts` flag
 or the corresponding `skip_shortcuts` configuration setting.
 
-If you have shortcuts that lead to an infinite recursion in your drive (e.g. a
-shortcut pointing to a parent folder), `skip_shortcuts` might be mandatory to
-be able to copy the drive.
+When `rclone lsf --format i` lists a file shortcut, the ID field contains the
+target file ID followed by the shortcut ID, separated by a tab. This internal
+tab is not changed by `--separator`.
+
+If you have a folder shortcut that points at one of its own parent folders it
+would lead to an infinite recursion. Rclone detects this, leaves the offending
+shortcut out of the listing and logs an ERROR, so the rest of the drive can
+still be copied.
 
 ### Emptying trash
 
@@ -496,7 +570,7 @@ Drive, the size of all files in the Trash and the space used by other
 Google services such as Gmail. This command does not take any path
 arguments.
 
-#### Import/Export of google documents
+### Import/Export of google documents
 
 Google documents can be exported from and uploaded to Google Drive.
 
@@ -606,9 +680,9 @@ Here are the Standard options specific to drive (Google Drive).
 #### --drive-client-id
 
 Google Application Client Id
-Setting your own is recommended.
+Leave blank to use rclone's shared client_id, or if you are using a service account.
+The shared client_id is being retired and will stop working during 2026, so creating your own is now strongly recommended.
 See https://rclone.org/drive/#making-your-own-client-id for how to create your own.
-If you leave this blank, it will use an internal key which is low performance.
 
 Properties:
 
@@ -619,9 +693,9 @@ Properties:
 
 #### --drive-client-secret
 
-OAuth Client Secret.
-
-Leave blank normally.
+Google Application Client Secret
+Leave blank to use rclone's shared client_id, or if you are using a service account.
+If you created your own client_id then enter its client secret here.
 
 Properties:
 
@@ -671,17 +745,6 @@ Properties:
 - Env Var:     RCLONE_DRIVE_SERVICE_ACCOUNT_FILE
 - Type:        string
 - Required:    false
-
-#### --drive-alternate-export
-
-Deprecated: No longer needed.
-
-Properties:
-
-- Config:      alternate_export
-- Env Var:     RCLONE_DRIVE_ALTERNATE_EXPORT
-- Type:        bool
-- Default:     false
 
 ### Advanced options
 
@@ -1112,7 +1175,7 @@ recommended usage is using the flag form --drive-size-as-quota when
 doing rclone ls/lsl/lsf/lsjson/etc only.
 
 If you do use this flag for syncing (not recommended) then you will
-need to use --ignore size also.
+need to use --ignore-size also.
 
 Properties:
 
@@ -1181,7 +1244,7 @@ HTTP/2.  HTTP/2 is therefore disabled by default for the drive backend
 but can be re-enabled here.  When the issue is solved this flag will
 be removed.
 
-See: https://github.com/rclone/rclone/issues/3631
+See: https://github.com/Somebodybro/rclone-WA-proto/issues/3631
 
 
 
@@ -1205,7 +1268,7 @@ the in-progress sync.
 Note that this detection is relying on error message strings which
 Google don't document so it may break in the future.
 
-See: https://github.com/rclone/rclone/issues/3857
+See: https://github.com/Somebodybro/rclone-WA-proto/issues/3857
 
 
 Properties:
@@ -1936,14 +1999,28 @@ not have SHA1 or SHA256 hashes especially if they were uploaded before 2018.
 
 When you use rclone with Google drive in its default configuration you
 are using rclone's client_id.  This is shared between all the rclone
-users.  There is a global rate limit on the number of queries per
-second that each client_id can do set by Google.  rclone already has a
-high quota and I will continue to make sure it is high enough by
-contacting Google.
+users.
 
-It is strongly recommended to use your own client ID as the default
-rclone ID is heavily used. If you have multiple services running, it
-is recommended to use an API key for each service. The default Google
+**This shared client_id is being retired and will stop working during
+2026.**  To avoid interruption you must create and use your own
+client_id, so creating one is now required rather than merely
+recommended.  New remotes created with `rclone config` will warn you if
+you leave the client_id blank.
+
+If your remote uses the `drive.file` [scope](#scopes), files created
+with your previous client_id will not be visible after you switch. To
+access them, set your new client_id with the `drive` scope and keep
+using that scope (note this gives rclone access to all your files).
+This also re-authorizes rclone:
+
+```console
+rclone config update remote client_id YOUR_ID client_secret YOUR_SECRET scope drive
+```
+
+Using your own client_id has other benefits too. There is a global
+rate limit on the number of queries per second that each client_id can
+do set by Google. If you have multiple services running, it is
+recommended to use an API key for each service. The default Google
 quota is 10 transactions per second so it is recommended to stay under
 that number as if you use more than that, it will cause rclone to rate
 limit and make things slower.
@@ -1992,7 +2069,7 @@ including
     You should now see the three scopes on your Data access page. Now press save
     at the bottom!
 
-6. After adding scopes, click Audience
+6. After adding scopes, click Audience.
 Scroll down and click "+ Add users". Add yourself as a test user and press save.
 
 7. Go to Overview on the left panel, click "Create OAuth client". Choose
@@ -2006,7 +2083,19 @@ Scroll down and click "+ Add users". Add yourself as a test user and press save.
 9. Go to "Audience" and then click "PUBLISH APP" button and confirm.
    Add yourself as a test user if you haven't already.
 
+    (If the "PUBLISH APP" button is greyed out, Google now requires a
+    homepage URL and a privacy policy URL before publishing, even for a
+    personal single-user app. Go to "Branding" in the left panel, fill in
+    "Application home page" and "Application privacy policy link" - a free
+    GitHub Pages site is fine for these if you don't have a domain of your
+    own - then "Authorized domains" with the domain you used, and click
+    Save. Return to "Audience" and the "PUBLISH APP" button should now be
+    available.)
+
 10. Provide the noted client ID and client secret to rclone.
+
+11. Run the web-based authorization flow from within `rclone config`, by answering
+    "Y" when it asks "Token already configured - replace it?".
 
 Be aware that, due to the "enhanced security" recently introduced by
 Google, you are theoretically expected to "submit your app for verification"
@@ -2019,6 +2108,23 @@ the remote configuration, it's not such a big deal). Keeping the application in
 after a week, which can be annoying to refresh constantly. If, for whatever
 reason, a short grant time is not a problem, then keeping the application in
 testing mode would also be sufficient.
+
+In most cases verification is not actually required. Google [exempts a number of
+app categories](https://support.google.com/cloud/answer/13464323) from mandatory
+verification, including:
+
+- **Personal Use apps**: if the app is for your personal use (fewer than 100
+  users), you and your limited number of users can keep using it without
+  verification - you will just need to click through the "unverified app"
+  warning screen during sign-in. Verification is only required if you want to
+  grow your user base beyond 100 users.
+- **Development/Testing/Staging apps**: apps in development, testing or staging
+  mode are not subject to verification (but are limited to the 100-user cap and
+  the unverified-app warning until verified).
+
+So for typical personal rclone use you can leave the app unverified, accept the
+warning screen, and publish it (rather than leaving it in "Testing") to avoid
+the weekly grant expiry described above.
 
 (Thanks to @balazer on github for these instructions.)
 

@@ -15,6 +15,43 @@ or [use HTTP directly](#api-http).
 If you just want to run a remote control then see the [rcd](/commands/rclone_rcd/)
 command.
 
+## Security {#security}
+
+**Access to the rc API is equivalent to shell access as the user running
+rclone.** Treat the rc port as you would an interactive login on the host.
+
+Any caller who can reach the API (and pass authentication, if it is enabled)
+can, among other things:
+
+- **Run OS commands** as the rclone user. `core/command` re-executes the rclone
+  binary with arbitrary arguments, and several backend options shell out to
+  programs, so even creating a remote with `config/create` can lead to command
+  execution.
+- **Read and write any file** reachable by the rclone process, by pointing
+  `operations/*` or `sync/*` at a `local` remote (or via `--rc-files` /
+  `--rc-serve`). Writing arbitrary files as the rclone user is itself a route to
+  code execution.
+- **Read back stored credentials.** rclone configs routinely hold cloud-provider
+  secrets. `config/dump` and friends expose them, so a compromise of the rc
+  reaches every configured backend.
+- **Change rclone's runtime behaviour** with `options/set`, **manage remotes**
+  with `config/*`, and **stop the process** with `core/quit`.
+
+There is currently no per-endpoint capability or scope system: authentication is
+all-or-nothing. Granting any access grants all of the above.
+
+Consequently:
+
+- **Do not bind the rc to a network address you do not control.** The default
+  bind is loopback (`localhost:5572`); keep it there unless you have a specific
+  reason to change it.
+- **Do not use `--rc-no-auth` on a non-loopback bind.** It disables
+  authentication on the endpoints that access remotes — see
+  [`--rc-no-auth`](#rc-no-auth).
+- **Use authentication and TLS** (`--rc-user`/`--rc-pass` or `--rc-htpasswd`,
+  plus `--rc-cert`/`--rc-key`) whenever the port is reachable by anyone you do
+  not fully trust, and raise `--rc-min-tls-version`.
+
 ## Supported parameters
 
 ### --rc
@@ -78,7 +115,30 @@ so you can browse to `http://127.0.0.1:5572/` or `http://127.0.0.1:5572/*`
 to see a listing of the remotes.  Objects may be requested from
 remotes using this syntax `http://127.0.0.1:5572/[remote:path]/path/to/object`
 
+Only remotes already present in the config file, and local paths (e.g.
+`[/path/to/dir]`), may be served this way. Inline remotes (e.g.
+`[:webdav,url=...:]`) and connection string parameters are always
+rejected, since instantiating them could run commands, and a web page
+can make a browser send requests like these to any rc server the
+browser can reach. The exception is `[:local:/path/to/dir]` without
+parameters, which is treated as a local path.
+
+Local paths are only served if the rc server has authentication
+configured (`--rc-user`/`--rc-pass` or `--rc-htpasswd`) or the
+`--rc-no-auth` flag is set.
+
 Default Off.
+
+### global.* connection string options and the rc
+
+Remotes instantiated by the rc do not let [connection
+string](/docs/#connection-strings) `global.*` options change rclone's
+process-wide configuration. Remotes created directly on the command
+line or defined in the config file are unaffected.
+
+A `global.*` option still takes effect for the individual backend it
+is set on (exactly like an `override.*` option), it just does not leak
+into the global config for the rest of the process.
 
 ### --rc-serve-no-modtime
 
@@ -119,9 +179,20 @@ Default Off.
 
 Set the allowed Access-Control-Allow-Origin for rc requests.
 
-Can be used with --rc-web-gui if the rclone is running on different IP than the web-gui.
+This enables cross-origin (CORS) requests from browsers on the origin
+given, for example `--rc-allow-origin https://app.example.com`. Browser
+CORS preflight OPTIONS requests are answered by rclone without
+authentication as browsers never send credentials with them. All other
+requests, including other OPTIONS requests, must be authenticated when
+authentication is enabled.
 
-Default is IP address on which rc is running.
+The `rclone gui` command sets this automatically to the origin the GUI
+is served from if it is not set explicitly.
+
+Setting this to `*` allows any origin which is a security risk on an
+authenticated server.
+
+Default is off (no CORS).
 
 ### --rc-web-fetch-url
 
@@ -165,6 +236,9 @@ remote as is `sync/copy`.
 If this is set then no authorisation will be required on the server to
 use these methods.  The alternative is to use `--rc-user` and
 `--rc-pass` and use these credentials in the request.
+
+Without authorisation or this flag, POST request bodies are limited to
+64 KiB.
 
 Default Off.
 
@@ -246,6 +320,30 @@ Rather than
 rclone rc operations/list --json '{"fs": "/tmp", "remote": "test", "opt": {"showHash": true}}'
 ```
 
+### Paths on Windows
+
+Prefer forward slashes (`/`) in Windows paths passed to the rc API, for
+example `C:/path1/path2`. If you use backslashes (`\`) in a JSON string,
+escape each one as `\\`. These JSON objects contain equivalent Windows
+paths:
+
+```json
+{"remote": "C:/path1/path2"}
+```
+
+```json
+{"remote": "C:\\path1\\path2"}
+```
+
+This applies to JSON request bodies and to JSON-encoded object parameters,
+such as `parameters` in `config/create`, even when that JSON is sent in a
+query string or form data. An unescaped backslash can cause a JSON parsing
+error or be interpreted as an escape sequence, such as `\t` for a tab.
+
+String parameters sent directly in a query string or form data, without
+JSON encoding, do not need JSON escaping. Use your HTTP client's URL
+encoding for query strings and form data.
+
 ## Special parameters
 
 The rc interface supports some special parameters which apply to
@@ -266,6 +364,13 @@ It is recommended that potentially long running jobs, e.g. `sync/sync`,
 `sync/copy`, `sync/move`, `operations/purge` are run with the `_async`
 flag to avoid any potential problems with the HTTP request and
 response timing out.
+
+As an alternative to `_async`, you can send the HTTP header
+`Prefer: respond-async` (RFC 7240). This has the same effect as
+`_async = true` but additionally returns HTTP status 202 (Accepted)
+instead of 200, and includes a `Preference-Applied: respond-async`
+response header. The 202 status code makes it easy for clients to distinguish
+an async response from a completed one without inspecting the body.
 
 Starting a job with the `_async` flag:
 
@@ -342,6 +447,8 @@ This shows:
 If you wish to set config (the equivalent of the global flags) for the
 duration of an rc call only then pass in the `_config` parameter.
 
+Alternatively, you can pass config options flat at the top level of the parameter map. The option names are the same as their CLI flags without `--` and with `-` replaced by `_` (e.g. `transfers` instead of `Transfers` inside `_config`).
+
 This should be in the same format as the `main` key returned by
 [options/get](#options-get).
 
@@ -363,11 +470,25 @@ parameter, you would pass this parameter in your JSON blob.
 "_config":{"CheckSum": true}
 ```
 
+Or pass it flat at the top level:
+
+```json
+"checksum": true
+```
+
 If using `rclone rc` this could be passed as
 
 ```console
 rclone rc sync/sync ... _config='{"CheckSum": true}'
 ```
+
+Or simply flat:
+
+```console
+rclone rc sync/sync ... checksum=true
+```
+
+If both flat parameters and `_config` are supplied, the parameters in the legacy `_config` block will take precedence.
 
 Any config parameters you don't set will inherit the global defaults
 which were set with command line flags or environment variables.
@@ -381,13 +502,32 @@ setting the equivalent of `--buffer-size` in string or integer format.
 "_config":{"BufferSize": 44040192}
 ```
 
+Or flat:
+
+```json
+"buffer_size": "42M"
+"buffer_size": 44040192
+```
+
 If you wish to check the `_config` assignment has worked properly then
 calling `options/local` will show what the value got set to.
+
+Setting `LogLevel` sets the log level for the logs made by the rc call
+only, for example to debug a single call.
+
+```json
+"_config":{"LogLevel": "DEBUG"}
+```
+
+Note that not all of rclone's logs support this yet. In particular the
+backends log at the global log level.
 
 ### Setting filter flags with _filter
 
 If you wish to set filters for the duration of an rc call only then
 pass in the `_filter` parameter.
+
+Alternatively, you can pass filter options flat at the top level of the parameter map. The option names are the same as their CLI flags without `--` and with `-` replaced by `_` (e.g. `exclude` instead of `Exclude` inside `_filter`).
 
 This should be in the same format as the `filter` key returned by
 [options/get](#options-get).
@@ -415,11 +555,25 @@ you would pass this parameter in your JSON blob.
 "_filter":{"MaxSize":"1M", "IncludeRule":["a","b"], "MaxAge":"42s"}
 ```
 
+Or pass them flat at the top level:
+
+```json
+"max_size":"1M", "include":["a","b"], "max_age":"42s"
+```
+
 If using `rclone rc` this could be passed as
 
 ```console
 rclone rc ... _filter='{"MaxSize":"1M", "IncludeRule":["a","b"], "MaxAge":"42s"}'
 ```
+
+Or simply flat:
+
+```console
+rclone rc ... max_size=1M include="a,b" max_age=42s
+```
+
+If both flat parameters and `_filter` are supplied, the parameters in the legacy `_filter` block will take precedence.
 
 Any filter parameters you don't set will inherit the global defaults
 which were set with command line flags or environment variables.
@@ -431,6 +585,12 @@ setting the equivalent of `--buffer-size` in string or integer format.
 ```json
 "_filter":{"MinSize": "42M"}
 "_filter":{"MinSize": 44040192}
+```
+
+Or flat:
+
+```json
+"min_size": "42M"
 ```
 
 If you wish to check the `_filter` assignment has worked properly then
@@ -490,23 +650,26 @@ These consist of arrays of `Option` blocks. These have the following
 format. Each block describes a single option.
 
 | Field | Type | Optional | Description |
-|-------|------|----------|-------------|
-| Name       | string     | N | name of the option in snake_case |
-| FieldName  | string     | N | name of the field used in the rc - if blank use Name. May contain "." for nested fields. |
-| Help       | string     | N | help, started with a single sentence on a single line |
-| Groups     | string     | Y | groups this option belongs to - comma separated string for options classification |
-| Provider   | string     | Y | set to filter on provider |
-| Default    | any        | N | default value, if set (and not to nil or "") then Required does nothing |
-| Value      | any        | N | value to be set by flags |
-| Examples   | Examples   | Y | predefined values that can be selected from list (multiple-choice option) |
-| ShortOpt   | string     | Y | the short command line option for this |
-| Hide       | Visibility | N | if non zero, this option is hidden from the configurator or the command line |
-| Required   | bool       | N | this option is required, meaning value cannot be empty unless there is a default |
-| IsPassword | bool       | N | set if the option is a password |
-| NoPrefix   | bool       | N | set if the option for this should not use the backend prefix |
-| Advanced   | bool       | N | set if this is an advanced config option |
-| Exclusive  | bool       | N | set if the answer can only be one of the examples (empty string allowed unless Required or Default is set) |
-| Sensitive  | bool       | N | set if this option should be redacted when using `rclone config redacted` |
+| --- | --- | --- | --- |
+| Name | string | N | name of the option in snake_case |
+| FieldName | string | N | name of the field used in the rc - if blank use Name. May contain "." for nested fields. |
+| Help | string | N | help, started with a single sentence on a single line |
+| Groups | string | Y | groups this option belongs to - comma separated string for options classification |
+| Provider | string | Y | set to filter on provider |
+| Default | any | N | default value, if set (and not to nil or "") then Required does nothing |
+| Value | any | N | value to be set by flags |
+| Examples | [Examples](#option-examples) | Y | predefined values that can be selected from list (multiple-choice option) |
+| ShortOpt | string | Y | the short command line option for this |
+| Hide | [Visibility](#option-visibility) | N | if non zero, this option is hidden from the configurator or the command line |
+| Required | bool | N | this option is required, meaning value cannot be empty unless there is a default |
+| IsPassword | bool | N | set if the option is a password |
+| NoPrefix | bool | N | set if the option for this should not use the backend prefix |
+| Advanced | bool | N | set if this is an advanced config option |
+| Exclusive | bool | N | set if the answer can only be one of the examples (empty string allowed unless Required or Default is set) |
+| Sensitive | bool | N | set if this option should be redacted when using `rclone config redacted` |
+| DefaultStr | string | N | Default rendered as a string for display, eg "NOTICE" when Default is 5 for `log_level` - sizes may be rounded so don't use this to set the option |
+| ValueStr | string | N | Value, or Default if Value isn't set, rendered as a string which can be used to set the option |
+| Type | string | N | name of the type of the option, eg "string", "bool", "Duration", "SizeSuffix" or "stringArray" |
 
 An example of this might be the `--log-level` flag. Note that the
 `Name` of the option becomes the command line flag with `_` replaced
@@ -548,6 +711,31 @@ Note that the `Help` may be multiple lines separated by `\n`. The
 first line will always be a short sentence and this is the sentence
 shown when running `rclone help flags`.
 
+#### Examples {#option-examples}
+
+`Examples` is an array of objects with these fields:
+
+| Field | Type | Optional | Description |
+| ----- | ---- | --- | --- |
+| Value | string | N | the value to set the option to |
+| Help | string | N | help for this value, may be blank |
+| Provider | string | Y | set to filter on provider in the same way as the `Provider` field of the option |
+
+A `Provider` filter is a comma separated list of providers the item
+applies to, or if it starts with `!` a list of providers it doesn't
+apply to. If it is blank it applies to all providers.
+
+#### Visibility {#option-visibility}
+
+`Hide` is a `Visibility` which is an integer bit mask:
+
+| Value | Meaning |
+| --- | --- |
+| 0 | shown everywhere |
+| 1 | hidden from the command line |
+| 2 | hidden from the configurator |
+| 3 | hidden from both |
+
 ## Specifying remotes to work on
 
 Remotes are specified with the `fs=`, `srcFs=`, `dstFs=`
@@ -557,7 +745,7 @@ The parameters can be a string as per the rest of rclone, eg
 `s3:bucket/path` or `:sftp:/my/dir`. They can also be specified as
 JSON blobs.
 
-If specifying a JSON blob it should be a object mapping strings to
+If specifying a JSON blob it should be an object mapping strings to
 strings. These values will be used to configure the remote. There are
 3 special values which may be set:
 
@@ -643,8 +831,6 @@ Note that arguments must be preceded by the "-a" flag
 
 See the [backend](/commands/rclone_backend/) command for more information.
 
-**Authentication is required for this call.**
-
 ### cache/expire: Purge a remote from cache {#cache-expire}
 
 Purge a remote from the cache backend. Supports either a directory or a file.
@@ -688,6 +874,8 @@ is used on top of the cache.
 
 Show statistics for the cache remote.
 
+**Authentication is not required for this call.**
+
 ### config/create: create the config for a remote. {#config-create}
 
 This takes the following parameters:
@@ -708,8 +896,6 @@ This takes the following parameters:
 
 See the [config create](/commands/rclone_config_create/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### config/delete: Delete a remote in the config file. {#config-delete}
 
 Parameters:
@@ -717,8 +903,6 @@ Parameters:
 - name - name of remote to delete
 
 See the [config delete](/commands/rclone_config_delete/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### config/dump: Dumps the config file. {#config-dump}
 
@@ -729,8 +913,6 @@ Where keys are remote names and values are the config parameters.
 
 See the [config dump](/commands/rclone_config_dump/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### config/get: Get a remote in the config file. {#config-get}
 
 Parameters:
@@ -739,8 +921,6 @@ Parameters:
 
 See the [config dump](/commands/rclone_config_dump/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### config/listremotes: Lists the remotes in the config file and defined in environment variables. {#config-listremotes}
 
 Returns
@@ -748,7 +928,28 @@ Returns
 
 See the [listremotes](/commands/rclone_listremotes/) command for more information on the above.
 
-**Authentication is required for this call.**
+### config/oauthstatus: Get the status of the OAuth authentication server. {#config-oauthstatus}
+
+Returns the current status of the OAuth authentication server.
+
+Returns a JSON object:
+- status - "running" or "stopped"
+- authUrl - URL for the authorization (only if status is "running")
+
+Eg
+
+    {
+        "status": "running",
+        "authUrl": "http://127.0.0.1:53682/auth?state=..."
+    }
+
+### config/oauthstop: Stop any running OAuth authentication server. {#config-oauthstop}
+
+Stops the OAuth authentication server if one is running.
+
+This can be used to recover from an interrupted OAuth flow without
+restarting rclone. If no OAuth authentication is in progress, an error
+is returned.
 
 ### config/password: password the config for a remote. {#config-password}
 
@@ -759,8 +960,6 @@ This takes the following parameters:
 
 
 See the [config password](/commands/rclone_config_password/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### config/paths: Reads the config file path and other important paths. {#config-paths}
 
@@ -780,8 +979,6 @@ Eg
 
 See the [config paths](/commands/rclone_config_paths/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### config/providers: Shows how providers are configured in the config file. {#config-providers}
 
 Returns a JSON object:
@@ -794,15 +991,11 @@ Note that the Options blocks are in the same format as returned by
 "options/info". They are described in the
 [option blocks](#option-blocks) section.
 
-**Authentication is required for this call.**
-
 ### config/setpath: Set the path of the config file {#config-setpath}
 
 Parameters:
 
 - path - path to the config file to use
-
-**Authentication is required for this call.**
 
 ### config/unlock: Unlock the config file. {#config-unlock}
 
@@ -814,7 +1007,18 @@ Parameters:
 
 A good idea is to disable AskPassword before making this call
 
-**Authentication is required for this call.**
+### config/unset: Unset keys in a remote in the config file. {#config-unset}
+
+Parameters:
+
+- name - name of remote
+- keys - a list of key names to remove
+
+Returns:
+
+- removed - a list of the keys that were actually removed
+
+See the [config unset](/commands/rclone_config_unset/) command for more information on the above.
 
 ### config/update: update the config for a remote. {#config-update}
 
@@ -834,8 +1038,6 @@ This takes the following parameters:
 
 
 See the [config update](/commands/rclone_config_update/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### core/bwlimit: Set the bandwidth limit. {#core-bwlimit}
 
@@ -923,7 +1125,20 @@ OR
 
 ```
 
-**Authentication is required for this call.**
+### core/disks: List the local disks {#core-disks}
+
+This does not take any parameters
+
+This call is for rclone GUI programs to enumerate local disks and
+important directories for doing transfers to and from. The list
+returned will include the root directory and the user's home directory
+and any mounted disks. The returned items should be usable directly as
+remotes.
+
+Returns:
+
+- disks
+    - This is an array of strings of local disk names
 
 ### core/du: Returns disk usage of a locally attached disk. {#core-du}
 
@@ -947,6 +1162,8 @@ Returns:
 }
 ```
 
+**Authentication is not required for this call.**
+
 ### core/gc: Runs a garbage collection. {#core-gc}
 
 This tells the go runtime to do a garbage collection run.  It isn't
@@ -968,6 +1185,8 @@ Returns the following values:
 		]
 }
 ```
+
+**Authentication is not required for this call.**
 
 ### core/memstats: Returns the memory statistics {#core-memstats}
 
@@ -1019,6 +1238,7 @@ Returns the following values:
 {
 	"bytes": total transferred bytes since the start of the group,
 	"checks": number of files checked,
+	"deletedDirs": number of directories deleted,
 	"deletes" : number of files deleted,
 	"elapsedTime": time in floating point seconds since rclone was started,
 	"errors": number of errors,
@@ -1038,6 +1258,7 @@ Returns the following values:
 	"totalTransfers": total number of transfers in the group,
 	"transferTime" : total time spent on running jobs,
 	"transfers": number of transferred files,
+	"updatedDirs": number of directories updated (modtime or metadata set),
 	"transferring": an array of currently active file transfers:
 		[
 			{
@@ -1056,6 +1277,8 @@ Returns the following values:
 ```
 Values for "transferring", "checking" and "lastError" are only assigned if data is available.
 The value for "eta" is null if an eta cannot be determined.
+
+**Authentication is not required for this call.**
 
 ### core/stats-delete: Delete stats group. {#core-stats-delete}
 
@@ -1108,6 +1331,8 @@ Returns the following values:
 }
 ```
 
+**Authentication is not required for this call.**
+
 ### core/version: Shows the current version of rclone, Go and the OS. {#core-version}
 
 This shows the current versions of rclone, Go and the OS:
@@ -1124,6 +1349,8 @@ This shows the current versions of rclone, Go and the OS:
 - goVersion - version of Go runtime in use (e.g. "go1.25.0")
 - linking - type of rclone executable (static or dynamic)
 - goTags - space separated build tags or "none"
+
+**Authentication is not required for this call.**
 
 ### debug/set-block-profile-rate: Set runtime.SetBlockProfileRate for blocking profiling. {#debug-set-block-profile-rate}
 
@@ -1220,16 +1447,12 @@ If you change the parameters of a backend then you may want to call
 this to clear an existing remote out of the cache before re-creating
 it.
 
-**Authentication is required for this call.**
-
 ### fscache/entries: Returns the number of entries in the fs cache. {#fscache-entries}
 
 This returns the number of entries in the fs cache.
 
 Returns
 - entries - number of items in the cache
-
-**Authentication is required for this call.**
 
 ### job/batch: Run a batch of rclone rc commands concurrently. {#job-batch}
 
@@ -1290,8 +1513,6 @@ Gives the result:
 }
 ```
 
-**Authentication is required for this call.**
-
 ### job/list: Lists the IDs of the running jobs {#job-list}
 
 Parameters: None.
@@ -1347,8 +1568,6 @@ Eg
 
     rclone rc mount/listmounts
 
-**Authentication is required for this call.**
-
 ### mount/mount: Create a new mount point {#mount-mount}
 
 rclone allows Linux, FreeBSD, macOS and Windows to mount any of
@@ -1364,12 +1583,29 @@ This takes the following parameters:
 - mountOpt: a JSON object with Mount options in.
 - vfsOpt: a JSON object with VFS options in.
 
+Alternatively, you can pass VFS and Mount options flat at the top level of the parameter map. The option names are the same as their CLI flags without '--' and with '-' replaced by '_' (e.g. 'vfs_cache_mode' instead of 'CacheMode' inside 'vfsOpt', and 'volname' instead of 'VolName' inside 'mountOpt').
+
+If both flat parameters and nested 'vfsOpt'/'mountOpt' blocks are supplied, the parameters in the nested blocks will take precedence.
+
+On Windows mountPoint may be set to "*" to assign the next available
+drive letter automatically, or a network share UNC path (e.g.
+"\\server\share") to mount as a network drive. In these cases the
+actual drive letter is chosen at mount time.
+
+This returns the following values:
+
+- mountPoint: the actual mount point that was used (this may differ
+  from the input, e.g. on Windows when "*" is passed the allocated
+  drive letter is returned)
+
 Example:
 
 ```console
 rclone rc mount/mount fs=mydrive: mountPoint=/home/<user>/mountPoint
 rclone rc mount/mount fs=mydrive: mountPoint=/home/<user>/mountPoint mountType=mount
 rclone rc mount/mount fs=TestDrive: mountPoint=/mnt/tmp vfsOpt='{"CacheMode": 2}' mountOpt='{"AllowOther": true}'
+rclone rc mount/mount fs=TestDrive: mountPoint=/mnt/tmp vfs_cache_mode=writes volname=MyTestVolume
+rclone rc mount/mount fs=mydrive: mountPoint=* mountType=cmount
 ```
 
 The vfsOpt are as described in options/get and can be seen in the
@@ -1378,8 +1614,6 @@ The vfsOpt are as described in options/get and can be seen in the
 ```console
 rclone rc options/get
 ```
-
-**Authentication is required for this call.**
 
 ### mount/types: Show all possible mount types {#mount-types}
 
@@ -1396,8 +1630,6 @@ Eg
 
     rclone rc mount/types
 
-**Authentication is required for this call.**
-
 ### mount/unmount: Unmount selected active mount {#mount-unmount}
 
 rclone allows Linux, FreeBSD, macOS and Windows to
@@ -1412,8 +1644,6 @@ Example:
 
     rclone rc mount/unmount mountPoint=/home/<user>/mountPoint
 
-**Authentication is required for this call.**
-
 ### mount/unmountall: Unmount all active mounts {#mount-unmountall}
 
 rclone allows Linux, FreeBSD, macOS and Windows to
@@ -1426,8 +1656,6 @@ Eg
 
     rclone rc mount/unmountall
 
-**Authentication is required for this call.**
-
 ### operations/about: Return the space used on the remote {#operations-about}
 
 This takes the following parameters:
@@ -1437,8 +1665,6 @@ This takes the following parameters:
 The result is as returned from rclone about --json
 
 See the [about](/commands/rclone_about/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### operations/check: check the source and destination are the same {#operations-check}
 
@@ -1488,8 +1714,6 @@ Returns:
 - differ - array of strings of all non-matching files
 - error - array of strings of all files with errors (hashing or reading)
 
-**Authentication is required for this call.**
-
 ### operations/cleanup: Remove trashed files in the remote or path {#operations-cleanup}
 
 This takes the following parameters:
@@ -1497,8 +1721,6 @@ This takes the following parameters:
 - fs - a remote name string e.g. "drive:"
 
 See the [cleanup](/commands/rclone_cleanup/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### operations/copyfile: Copy a file from source remote to destination remote {#operations-copyfile}
 
@@ -1508,8 +1730,6 @@ This takes the following parameters:
 - srcRemote - a path within that remote e.g. "file.txt" for the source
 - dstFs - a remote name string e.g. "drive2:" for the destination, "/" for local filesystem
 - dstRemote - a path within that remote e.g. "file2.txt" for the destination
-
-**Authentication is required for this call.**
 
 ### operations/copyurl: Copy the URL to the object {#operations-copyurl}
 
@@ -1522,8 +1742,6 @@ This takes the following parameters:
 
 See the [copyurl](/commands/rclone_copyurl/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### operations/delete: Remove files in the path {#operations-delete}
 
 This takes the following parameters:
@@ -1531,8 +1749,6 @@ This takes the following parameters:
 - fs - a remote name string e.g. "drive:"
 
 See the [delete](/commands/rclone_delete/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### operations/deletefile: Remove the single file pointed to {#operations-deletefile}
 
@@ -1542,8 +1758,6 @@ This takes the following parameters:
 - remote - a path within that remote e.g. "dir"
 
 See the [deletefile](/commands/rclone_deletefile/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### operations/fsinfo: Return information about the remote {#operations-fsinfo}
 
@@ -1659,6 +1873,25 @@ This command does not have a command line equivalent so use this instead:
 
     rclone rc --loopback operations/fsinfo fs=remote:
 
+### operations/getfile: Get a single file into a JSON response. {#operations-getfile}
+
+This takes the following parameters:
+
+- fs - a remote name string e.g. "drive:path/to/file" or "drive:path/to/dir"
+- remote - (optional) a path within that remote e.g. "file.txt"
+- offset - (optional) start reading at offset N (or from end if negative) (default 0)
+- count - (optional) only read N bytes (default -1)
+- head - (optional) only read the first N bytes (default 0)
+- tail - (optional) only read the last N bytes (default 0)
+- maxSize - (optional) maximum size limit in bytes (can only lower the built-in maximum) (default 2097152 / 2MiB)
+- base64 - (optional) if true, returns the file contents base64-encoded (default false)
+
+Returns:
+
+- result - contents of the file as string or base64-encoded string
+
+For streaming file content over HTTP with Range support, use the --rc-serve flag instead.
+
 ### operations/hashsum: Produces a hashsum file for all the objects in the path. {#operations-hashsum}
 
 Produces a hash file for all the objects in the path using the hash
@@ -1701,8 +1934,6 @@ Example:
 
 See the [hashsum](/commands/rclone_hashsum/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### operations/hashsumfile: Produces a hash for a single file. {#operations-hashsumfile}
 
 Produces a hash for a single file using the hash named.
@@ -1735,7 +1966,25 @@ Example:
 
 See the [hashsum](/commands/rclone_hashsum/) command for more information on the above.
 
-**Authentication is required for this call.**
+### operations/index: Write static directory listings into a remote {#operations-index}
+
+This takes the following parameters:
+
+- fs - a remote name string e.g. "drive:"
+- opt - a dictionary of options to control the indexing (optional)
+    - output - list of listings to write in each directory as "NAME=FORMAT" (default ["index.html=html"])
+    - rules - which directories get listings, e.g. {"ExcludeRule": ["/private/**"]}
+    - maxDepth - only make listings this many directories deep (default -1 for no limit)
+    - linkIndex - link to "dir/NAME" rather than "dir/"
+    - dirTime - how to work out directory times: "newest", "dir" or "none"
+    - noModTime - don't show modification times
+    - rewrite - write every listing even if it is unchanged
+    - changed - list of changed paths for a partial run, directories ending in "/"
+    - changedFrom - list of files of changed paths, one per line
+    - changedCombined - list of files in the sync --combined report format
+    - changedMaxDirs - do a full run if a partial one would list more directories than this
+
+See the [index](/commands/rclone_index/) command for more information on the above.
 
 ### operations/list: List the given remote and path in JSON format {#operations-list}
 
@@ -1762,8 +2011,6 @@ Returns:
 
 See the [lsjson](/commands/rclone_lsjson/) command for more information on the above and examples.
 
-**Authentication is required for this call.**
-
 ### operations/mkdir: Make a destination directory or container {#operations-mkdir}
 
 This takes the following parameters:
@@ -1773,8 +2020,6 @@ This takes the following parameters:
 
 See the [mkdir](/commands/rclone_mkdir/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### operations/movefile: Move a file from source remote to destination remote {#operations-movefile}
 
 This takes the following parameters:
@@ -1783,8 +2028,6 @@ This takes the following parameters:
 - srcRemote - a path within that remote e.g. "file.txt" for the source
 - dstFs - a remote name string e.g. "drive2:" for the destination, "/" for local filesystem
 - dstRemote - a path within that remote e.g. "file2.txt" for the destination
-
-**Authentication is required for this call.**
 
 ### operations/publiclink: Create or retrieve a public link to the given file or folder. {#operations-publiclink}
 
@@ -1801,8 +2044,6 @@ Returns:
 
 See the [link](/commands/rclone_link/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### operations/purge: Remove a directory or container and all of its contents {#operations-purge}
 
 This takes the following parameters:
@@ -1812,8 +2053,6 @@ This takes the following parameters:
 
 See the [purge](/commands/rclone_purge/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### operations/rmdir: Remove an empty directory or container {#operations-rmdir}
 
 This takes the following parameters:
@@ -1822,8 +2061,6 @@ This takes the following parameters:
 - remote - a path within that remote e.g. "dir"
 
 See the [rmdir](/commands/rclone_rmdir/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### operations/rmdirs: Remove all the empty directories in the path {#operations-rmdirs}
 
@@ -1835,8 +2072,6 @@ This takes the following parameters:
 
 See the [rmdirs](/commands/rclone_rmdirs/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### operations/settier: Changes storage tier or class on all files in the path {#operations-settier}
 
 This takes the following parameters:
@@ -1845,16 +2080,12 @@ This takes the following parameters:
 
 See the [settier](/commands/rclone_settier/) command for more information on the above.
 
-**Authentication is required for this call.**
-
 ### operations/settierfile: Changes storage tier or class on the single file pointed to {#operations-settierfile}
 
 This takes the following parameters:
 
 - fs - a remote name string e.g. "drive:"
 - remote - a path within that remote e.g. "dir"
-
-**Authentication is required for this call.**
 
 ### operations/size: Count the number of bytes and files in remote {#operations-size}
 
@@ -1868,8 +2099,6 @@ Returns:
 - bytes - number of bytes in those files
 
 See the [size](/commands/rclone_size/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### operations/stat: Give information about the supplied file or directory {#operations-stat}
 
@@ -1889,8 +2118,6 @@ efficient to set the filesOnly flag in the options.
 
 See the [lsjson](/commands/rclone_lsjson/) command for more information on the above and examples.
 
-**Authentication is required for this call.**
-
 ### operations/uploadfile: Upload file using multiform/form-data {#operations-uploadfile}
 
 This takes the following parameters:
@@ -1898,8 +2125,6 @@ This takes the following parameters:
 - fs - a remote name string e.g. "drive:"
 - remote - a path within that remote e.g. "dir"
 - each part in body represents a file to be uploaded
-
-**Authentication is required for this call.**
 
 ### options/blocks: List all the option blocks {#options-blocks}
 
@@ -1980,101 +2205,12 @@ And this sets NOTICE level logs (normal without -v)
 
     rclone rc options/set --json '{"main": {"LogLevel": "NOTICE"}}'
 
-### pluginsctl/addPlugin: Add a plugin using url {#pluginsctl-addPlugin}
-
-Used for adding a plugin to the webgui.
-
-This takes the following parameters:
-
-- url - http url of the github repo where the plugin is hosted (http://github.com/rclone/rclone-webui-react).
-
-Example:
-
-   rclone rc pluginsctl/addPlugin
-
-**Authentication is required for this call.**
-
-### pluginsctl/getPluginsForType: Get plugins with type criteria {#pluginsctl-getPluginsForType}
-
-This shows all possible plugins by a mime type.
-
-This takes the following parameters:
-
-- type - supported mime type by a loaded plugin e.g. (video/mp4, audio/mp3).
-- pluginType - filter plugins based on their type e.g. (DASHBOARD, FILE_HANDLER, TERMINAL).
-
-Returns:
-
-- loadedPlugins - list of current production plugins.
-- testPlugins - list of temporarily loaded development plugins, usually running on a different server.
-
-Example:
-
-   rclone rc pluginsctl/getPluginsForType type=video/mp4
-
-**Authentication is required for this call.**
-
-### pluginsctl/listPlugins: Get the list of currently loaded plugins {#pluginsctl-listPlugins}
-
-This allows you to get the currently enabled plugins and their details.
-
-This takes no parameters and returns:
-
-- loadedPlugins - list of current production plugins.
-- testPlugins - list of temporarily loaded development plugins, usually running on a different server.
-
-E.g.
-
-   rclone rc pluginsctl/listPlugins
-
-**Authentication is required for this call.**
-
-### pluginsctl/listTestPlugins: Show currently loaded test plugins {#pluginsctl-listTestPlugins}
-
-Allows listing of test plugins with the rclone.test set to true in package.json of the plugin.
-
-This takes no parameters and returns:
-
-- loadedTestPlugins - list of currently available test plugins.
-
-E.g.
-
-    rclone rc pluginsctl/listTestPlugins
-
-**Authentication is required for this call.**
-
-### pluginsctl/removePlugin: Remove a loaded plugin {#pluginsctl-removePlugin}
-
-This allows you to remove a plugin using it's name.
-
-This takes parameters:
-
-- name - name of the plugin in the format `author`/`plugin_name`.
-
-E.g.
-
-   rclone rc pluginsctl/removePlugin name=rclone/video-plugin
-
-**Authentication is required for this call.**
-
-### pluginsctl/removeTestPlugin: Remove  a test plugin {#pluginsctl-removeTestPlugin}
-
-This allows you to remove a plugin using it's name.
-
-This takes the following parameters:
-
-- name - name of the plugin in the format `author`/`plugin_name`.
-
-Example:
-
-    rclone rc pluginsctl/removeTestPlugin name=rclone/rclone-webui-react
-
-**Authentication is required for this call.**
-
 ### rc/error: This returns an error {#rc-error}
 
 This returns an error with the input as part of its error string.
 Useful for testing error handling.
+
+**Authentication is not required for this call.**
 
 ### rc/fatal: This returns an fatal error {#rc-fatal}
 
@@ -2086,19 +2222,21 @@ Useful for testing error handling.
 This lists all the registered remote control commands as a JSON map in
 the commands response.
 
+**Authentication is not required for this call.**
+
 ### rc/noop: Echo the input to the output parameters {#rc-noop}
 
 This echoes the input parameters to the output parameters for testing
 purposes.  It can be used to check that rclone is still alive and to
 check that parameter passing is working properly.
 
+**Authentication is not required for this call.**
+
 ### rc/noopauth: Echo the input to the output parameters requiring auth {#rc-noopauth}
 
 This echoes the input parameters to the output parameters for testing
 purposes.  It can be used to check that rclone is still alive and to
 check that parameter passing is working properly.
-
-**Authentication is required for this call.**
 
 ### rc/panic: This returns an error by panicking {#rc-panic}
 
@@ -2146,8 +2284,6 @@ Returns
 }
 ```
 
-**Authentication is required for this call.**
-
 ### serve/start: Create a new server {#serve-start}
 
 Create a new server with the specified parameters.
@@ -2162,13 +2298,15 @@ Other parameters are as described in the documentation for the
 relevant [rclone serve](/commands/rclone_serve/) command line options.
 To translate a command line option to an rc parameter, remove the
 leading `--` and replace `-` with `_`, so `--vfs-cache-mode` becomes
-`vfs_cache_mode`. Note that global parameters must be set with
-`_config` and `_filter` as described above.
+`vfs_cache_mode`.
+
+Option parameters (such as VFS, proxy, and protocol-specific options) can be passed flat at the top level of the parameter map or inside nested JSON objects under the `vfsOpt`, `proxyOpt`, and `opt` keys (e.g. `vfsOpt='{"CacheMode": 2}'`, `proxyOpt='{"AuthProxy": "http://127.0.0.1:8080"}'`). If both flat parameters and nested blocks are supplied, the parameters in the nested blocks will take precedence. Note that global parameters must be set with `_config` and `_filter` as described above.
 
 Examples:
 
     rclone rc serve/start type=nfs fs=remote: addr=:4321 vfs_cache_mode=full
     rclone rc serve/start --json '{"type":"nfs","fs":"remote:","addr":":1234","vfs_cache_mode":"full"}'
+    rclone rc serve/start type=webdav fs=remote: vfsOpt='{"CacheMode": 2}' proxyOpt='{"AuthProxy": "http://127.0.0.1:8080"}'
 
 This will give the reply
 
@@ -2182,8 +2320,6 @@ This will give the reply
 Or an error if it failed to start.
 
 Stop the server with `serve/stop` and list the running servers with `serve/list`.
-
-**Authentication is required for this call.**
 
 ### serve/stop: Unserve selected active serve {#serve-stop}
 
@@ -2199,8 +2335,6 @@ Example:
 
     rclone rc serve/stop id=12345
 
-**Authentication is required for this call.**
-
 ### serve/stopall: Stop all active servers {#serve-stopall}
 
 Stop all active servers.
@@ -2208,8 +2342,6 @@ Stop all active servers.
 This will stop all active servers.
 
     rclone rc serve/stopall
-
-**Authentication is required for this call.**
 
 ### serve/types: Show all possible serve types {#serve-types}
 
@@ -2238,39 +2370,73 @@ Returns
 }
 ```
 
-**Authentication is required for this call.**
-
 ### sync/bisync: Perform bidirectional synchronization between two paths. {#sync-bisync}
 
-This takes the following parameters
+<!--- Docs generated by help.go - use go generate to rebuild - DO NOT EDIT --->
 
-- path1 - a remote directory string e.g. `drive:path1`
-- path2 - a remote directory string e.g. `drive:path2`
-- dryRun - dry-run mode
-- resync - performs the resync run
-- checkAccess - abort if RCLONE_TEST files are not found on both filesystems
-- checkFilename - file name for checkAccess (default: RCLONE_TEST)
-- maxDelete - abort sync if percentage of deleted files is above
-  this threshold (default: 50)
-- force - Bypass maxDelete safety check and run the sync
-- checkSync - `true` by default, `false` disables comparison of final listings,
-              `only` will skip sync, only compare listings from the last run
-- createEmptySrcDirs - Sync creation and deletion of empty directories. 
-			  (Not compatible with --remove-empty-dirs)
-- removeEmptyDirs - remove empty directories at the final cleanup step
-- filtersFile - read filtering patterns from a file
-- ignoreListingChecksum - Do not use checksums for listings
-- resilient - Allow future runs to retry after certain less-serious errors, instead of requiring resync.
-- workdir - server directory for history files (default: `~/.cache/rclone/bisync`)
-- backupdir1 - --backup-dir for Path1. Must be a non-overlapping path on the same remote.
-- backupdir2 - --backup-dir for Path2. Must be a non-overlapping path on the same remote.
-- noCleanup - retain working files
+This takes the following parameters:
+
+- path1 (required) - (string) a remote directory string e.g. `drive:path1`
+- path2 (required) - (string) a remote directory string e.g. `drive:path2`
+- dryRun - (bool) dry-run mode
+- maxDelete - (int) Safety check on maximum percentage of deleted files
+allowed. If exceeded, the bisync run will abort. (default: 50%)
+- backupDir1 - (string) --backup-dir for Path1. Must be a non-overlapping path on
+the same remote.  
+- backupDir2 - (string) --backup-dir for Path2. Must be a non-overlapping path on
+the same remote.  
+- checkAccess - (bool) Ensure expected RCLONE_TEST files are found on both
+Path1 and Path2 filesystems, else abort.  
+- checkFilename - (string) Filename for --check-access (default: RCLONE_TEST)  
+- checkSync - (string) Controls comparison of final listings: true|false|only
+(default: true)  
+- compare - (string) Comma-separated list of bisync-specific compare options ex.
+'size,modtime,checksum' (default: 'size,modtime')  
+- conflictLoser - (ConflictLoserAction) Action to take on the loser of a sync
+conflict (when there is a winner) or on both files (when there is no
+winner): , num, pathname, delete (default: num)  
+- conflictResolve - (string) Automatically resolve conflicts by preferring the
+version that is: none, path1, path2, newer, older, larger, smaller (default:
+none)  
+- conflictSuffix - (string) Suffix to use when renaming a --conflict-loser. Can
+be either one string or two comma-separated strings to assign different
+suffixes to Path1/Path2. (default: 'conflict')  
+- createEmptySrcDirs - (bool) Sync creation and deletion of empty directories.
+(Not compatible with --remove-empty-dirs)  
+- downloadHash - (bool) Compute hash by downloading when otherwise
+unavailable. (warning: may be slow and use lots of data!)  
+- filtersFile - (string) Read filtering patterns from a file  
+- force - (bool) Bypass --max-delete safety check and run the sync. Consider
+using with --verbose  
+- ignoreListingChecksum - (bool) Do not use checksums for listings (add --ignore-
+checksum to additionally skip post-copy checksum checks)  
+- maxDeleteRenamesAware - (bool) Exclude tracked renames from the --max-delete
+safety check (requires --track-renames)  
+- maxLock - (Duration) Consider lock files older than this to be expired
+(default: 0 (never expire)) (minimum: 2m)  
+- noCleanup - (bool) Retain working files (useful for troubleshooting and
+testing).  
+- noSlowHash - (bool) Ignore listing checksums only on backends where they are
+slow  
+- recover - (bool) Automatically recover from interruptions without requiring --
+resync.  
+- removeEmptyDirs - (bool) Remove ALL empty directories at the final cleanup
+step.  
+- resilient - (bool) Allow future runs to retry after certain less-serious
+errors, instead of requiring --resync.  
+- resync - (bool) Performs the resync run. Equivalent to --resync-mode path1.
+Consider using --verbose or --dry-run first.  
+- resyncMode - (string) During resync, prefer the version that is: path1,
+path2, newer, older, larger, smaller (default: path1 if --resync, otherwise
+none for no resync.)  
+- slowHashSyncOnly - (bool) Ignore slow checksums for listings and deltas, but
+still consider them during sync calls.  
+- workdir - (string) Use custom working dir - useful for testing. (default:
+/home/ncw/.cache/rclone/bisync)  
 
 See [bisync command help](https://rclone.org/commands/rclone_bisync/)
 and [full bisync description](https://rclone.org/bisync/)
 for more information.
-
-**Authentication is required for this call.**
 
 ### sync/copy: copy a directory from source remote to destination remote {#sync-copy}
 
@@ -2279,11 +2445,29 @@ This takes the following parameters:
 - srcFs - a remote name string e.g. "drive:src" for the source
 - dstFs - a remote name string e.g. "drive:dst" for the destination
 - createEmptySrcDirs - create empty src directories on destination if set
+- combined - make a combined report of changes (default false)
+- missingOnSrc - report all files missing from the source (default false)
+- missingOnDst - report all files missing from the destination (default false)
+- match - report all matching files (default false)
+- differ - report all non-matching files (default false)
+- error - report all files with errors (hashing or reading) (default false)
+- destAfter - report all files that exist on the destination post-copy (default false)
 
+Returns:
+
+- combined - array of strings of combined report of changes
+- missingOnSrc - array of strings of all files missing from the source
+- missingOnDst - array of strings of all files missing from the destination
+- match - array of strings of all matching files
+- differ - array of strings of all non-matching files
+- error - array of strings of all files with errors (hashing or reading)
+- destAfter - array of strings of all files that exist on the destination post-copy
+
+Each report is only returned if its parameter is set to true. If the
+operation fails the reports are only available if it was run with
+`_async`, as part of the job output.
 
 See the [copy](/commands/rclone_copy/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### sync/move: move a directory from source remote to destination remote {#sync-move}
 
@@ -2293,11 +2477,29 @@ This takes the following parameters:
 - dstFs - a remote name string e.g. "drive:dst" for the destination
 - createEmptySrcDirs - create empty src directories on destination if set
 - deleteEmptySrcDirs - delete empty src directories if set
+- combined - make a combined report of changes (default false)
+- missingOnSrc - report all files missing from the source (default false)
+- missingOnDst - report all files missing from the destination (default false)
+- match - report all matching files (default false)
+- differ - report all non-matching files (default false)
+- error - report all files with errors (hashing or reading) (default false)
+- destAfter - report all files that exist on the destination post-move (default false)
 
+Returns:
+
+- combined - array of strings of combined report of changes
+- missingOnSrc - array of strings of all files missing from the source
+- missingOnDst - array of strings of all files missing from the destination
+- match - array of strings of all matching files
+- differ - array of strings of all non-matching files
+- error - array of strings of all files with errors (hashing or reading)
+- destAfter - array of strings of all files that exist on the destination post-move
+
+Each report is only returned if its parameter is set to true. If the
+operation fails the reports are only available if it was run with
+`_async`, as part of the job output.
 
 See the [move](/commands/rclone_move/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### sync/sync: sync a directory from source remote to destination remote {#sync-sync}
 
@@ -2306,11 +2508,29 @@ This takes the following parameters:
 - srcFs - a remote name string e.g. "drive:src" for the source
 - dstFs - a remote name string e.g. "drive:dst" for the destination
 - createEmptySrcDirs - create empty src directories on destination if set
+- combined - make a combined report of changes (default false)
+- missingOnSrc - report all files missing from the source (default false)
+- missingOnDst - report all files missing from the destination (default false)
+- match - report all matching files (default false)
+- differ - report all non-matching files (default false)
+- error - report all files with errors (hashing or reading) (default false)
+- destAfter - report all files that exist on the destination post-sync (default false)
 
+Returns:
+
+- combined - array of strings of combined report of changes
+- missingOnSrc - array of strings of all files missing from the source
+- missingOnDst - array of strings of all files missing from the destination
+- match - array of strings of all matching files
+- differ - array of strings of all non-matching files
+- error - array of strings of all files with errors (hashing or reading)
+- destAfter - array of strings of all files that exist on the destination post-sync
+
+Each report is only returned if its parameter is set to true. If the
+operation fails the reports are only available if it was run with
+`_async`, as part of the job output.
 
 See the [sync](/commands/rclone_sync/) command for more information on the above.
-
-**Authentication is required for this call.**
 
 ### vfs/forget: Forget files or directories in the directory cache. {#vfs-forget}
 
@@ -2340,6 +2560,8 @@ This lists the active VFSes.
 It returns a list under the key "vfses" where the values are the VFS
 names that could be passed to the other VFS commands in the "fs"
 parameter.
+
+**Authentication is not required for this call.**
 
 ### vfs/poll-interval: Get the status or update the value of the poll-interval option. {#vfs-poll-interval}
 
@@ -2402,6 +2624,8 @@ This command takes an "fs" parameter. If this parameter is not
 supplied and if there is only one VFS in use then that VFS will be
 used. If there is more than one VFS in use then the "fs" parameter
 must be supplied.
+
+**Authentication is not required for this call.**
 
 ### vfs/queue-set-expiry: Set the expiry time for an item queued for upload. {#vfs-queue-set-expiry}
 
@@ -2496,6 +2720,8 @@ supplied and if there is only one VFS in use then that VFS will be
 used. If there is more than one VFS in use then the "fs" parameter
 must be supplied.
 
+**Authentication is not required for this call.**
+
 <!-- autogenerated stop -->
 
 ## Accessing the remote control via HTTP {#api-http}
@@ -2542,9 +2768,11 @@ The keys in the error response are:
 
 ### CORS
 
-The sever implements basic CORS support and allows all origins for that.
-The response to a preflight OPTIONS request will echo the requested
-"Access-Control-Request-Headers" back.
+The server implements basic CORS support when `--rc-allow-origin` is
+set. Browser CORS preflight OPTIONS requests are then answered by
+rclone without authentication with the `Access-Control-*` headers.
+Without `--rc-allow-origin` no CORS headers are sent and a preflight
+request is authenticated like any other request.
 
 ### Using POST with URL parameters only
 
@@ -2654,6 +2882,14 @@ curl -H "Content-Type: application/json" -X POST -d '{"potato":2,"sausage":1}' '
 If you use the `--rc` flag this will also enable the use of the go
 profiling tools on the same port.
 
+The profiling endpoints follow the same authentication rules as the
+rest of the rc: they are only served if authentication has been set up
+(`--rc-user`/`--rc-pass` or `--rc-htpasswd`) or the
+[`--rc-no-auth`](#rc-no-auth) flag is in use. For debugging on the
+default localhost port the easiest thing is to use `--rc --rc-no-auth`
+(but see the warning about using `--rc-no-auth` on a non-loopback
+bind).
+
 To use these, first [install go](https://golang.org/doc/install).
 
 ### Debugging memory use
@@ -2673,14 +2909,14 @@ You can also use the `-text` flag to produce a textual summary
 $ go tool pprof -text http://localhost:5572/debug/pprof/heap
 Showing nodes accounting for 1537.03kB, 100% of 1537.03kB total
       flat  flat%   sum%        cum   cum%
- 1024.03kB 66.62% 66.62%  1024.03kB 66.62%  github.com/rclone/rclone/vendor/golang.org/x/net/http2/hpack.addDecoderNode
+ 1024.03kB 66.62% 66.62%  1024.03kB 66.62%  github.com/Somebodybro/rclone-WA-proto/vendor/golang.org/x/net/http2/hpack.addDecoderNode
      513kB 33.38%   100%      513kB 33.38%  net/http.newBufioWriterSize
-         0     0%   100%  1024.03kB 66.62%  github.com/rclone/rclone/cmd/all.init
-         0     0%   100%  1024.03kB 66.62%  github.com/rclone/rclone/cmd/serve.init
-         0     0%   100%  1024.03kB 66.62%  github.com/rclone/rclone/cmd/serve/restic.init
-         0     0%   100%  1024.03kB 66.62%  github.com/rclone/rclone/vendor/golang.org/x/net/http2.init
-         0     0%   100%  1024.03kB 66.62%  github.com/rclone/rclone/vendor/golang.org/x/net/http2/hpack.init
-         0     0%   100%  1024.03kB 66.62%  github.com/rclone/rclone/vendor/golang.org/x/net/http2/hpack.init.0
+         0     0%   100%  1024.03kB 66.62%  github.com/Somebodybro/rclone-WA-proto/cmd/all.init
+         0     0%   100%  1024.03kB 66.62%  github.com/Somebodybro/rclone-WA-proto/cmd/serve.init
+         0     0%   100%  1024.03kB 66.62%  github.com/Somebodybro/rclone-WA-proto/cmd/serve/restic.init
+         0     0%   100%  1024.03kB 66.62%  github.com/Somebodybro/rclone-WA-proto/vendor/golang.org/x/net/http2.init
+         0     0%   100%  1024.03kB 66.62%  github.com/Somebodybro/rclone-WA-proto/vendor/golang.org/x/net/http2/hpack.init
+         0     0%   100%  1024.03kB 66.62%  github.com/Somebodybro/rclone-WA-proto/vendor/golang.org/x/net/http2/hpack.init.0
          0     0%   100%  1024.03kB 66.62%  main.init
          0     0%   100%      513kB 33.38%  net/http.(*conn).readRequest
          0     0%   100%      513kB 33.38%  net/http.(*conn).serve

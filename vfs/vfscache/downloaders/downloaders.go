@@ -20,14 +20,10 @@ import (
 // FIXME implement max downloaders
 
 const (
-	// max time a downloader can be idle before closing itself
-	maxDownloaderIdleTime = 5 * time.Second
 	// max number of bytes a reader should skip over before closing it
 	maxSkipBytes = 1024 * 1024
 	// time between background kicks of waiters to pick up errors
 	backgroundKickerInterval = 5 * time.Second
-	// maximum number of errors before declaring dead
-	maxErrorCount = 10
 	// If a downloader is within this range or --buffer-size
 	// whichever is the larger, we will reuse the downloader
 	minWindow = 1024 * 1024
@@ -117,16 +113,18 @@ func New(ctx context.Context, item Item, opt *vfscommon.Options, remote string, 
 	}
 	dls.wg.Go(func() {
 		ticker := time.NewTicker(backgroundKickerInterval)
-		select {
-		case <-ticker.C:
-			err := dls.kickWaiters()
-			if err != nil {
-				fs.Errorf(dls.src, "vfs cache: failed to kick waiters: %v", err)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				err := dls.kickWaiters()
+				if err != nil {
+					fs.Errorf(dls.src, "vfs cache: failed to kick waiters: %v", err)
+				}
+			case <-ctx.Done():
+				return
 			}
-		case <-ctx.Done():
-			break
 		}
-		ticker.Stop()
 	})
 
 	return dls
@@ -392,7 +390,11 @@ func (dls *Downloaders) _dispatchWaiters() {
 		// Clip the size against the actual size in case it has shrunk
 		r := waiter.r
 		r.Clip(dls.src.Size())
-		if dls.item.HasRange(r) {
+		// Wake the waiter if its data has arrived, or if there is nothing
+		// left to download for it. _ensureDownloader starts a downloader
+		// only when FindMissing is non empty, so a waiter with nothing
+		// missing would otherwise never be woken by anything.
+		if dls.item.HasRange(r) || dls.item.FindMissing(waiter.r).IsEmpty() {
 			waiter.errChan <- nil
 		} else {
 			newWaiters = append(newWaiters, waiter)
@@ -404,6 +406,7 @@ func (dls *Downloaders) _dispatchWaiters() {
 // Send any waiters which have completed back to their callers and make sure
 // there is a downloader appropriate for each waiter
 func (dls *Downloaders) kickWaiters() (err error) {
+	defer vfscommon.RecoverPanic(dls.src, &err)
 	dls.mu.Lock()
 	defer dls.mu.Unlock()
 
@@ -425,13 +428,13 @@ func (dls *Downloaders) kickWaiters() (err error) {
 		}
 	}
 	if fserrors.IsErrNoSpace(dls.lastErr) {
-		fs.Errorf(dls.src, "vfs cache: cache is out of space %d/%d: last error: %v", dls.errorCount, maxErrorCount, dls.lastErr)
+		fs.Errorf(dls.src, "vfs cache: cache is out of space %d/%d: last error: %v", dls.errorCount, dls.opt.DownloaderMaxErrors, dls.lastErr)
 		dls._closeWaiters(dls.lastErr)
 		return dls.lastErr
 	}
 
-	if dls.errorCount > maxErrorCount {
-		fs.Errorf(dls.src, "vfs cache: too many errors %d/%d: last error: %v", dls.errorCount, maxErrorCount, dls.lastErr)
+	if dls.errorCount > dls.opt.DownloaderMaxErrors {
+		fs.Errorf(dls.src, "vfs cache: too many errors %d/%d: last error: %v", dls.errorCount, dls.opt.DownloaderMaxErrors, dls.lastErr)
 		dls._closeWaiters(dls.lastErr)
 		return dls.lastErr
 	}
@@ -450,15 +453,18 @@ func (dl *downloader) Write(p []byte) (n int, err error) {
 	// defer log.Trace(dl.dls.src, "p_len=%d", len(p))("n=%d, err=%v", &n, &err)
 
 	// Kick the waiters on exit if some characters received
+	//
+	// Only logs kickWaiters failures rather than returning them as this
+	// Write's own error: kickWaiters can return the downloaders' stale
+	// accumulated lastErr, which would otherwise fail this write (even
+	// when it succeeded) and get wrapped again by download(), growing
+	// unboundedly on every subsequent call while lastErr stays set.
 	defer func() {
 		if n <= 0 {
 			return
 		}
 		if waitErr := dl.dls.kickWaiters(); waitErr != nil {
 			fs.Errorf(dl.dls.src, "vfs cache: download write: failed to kick waiters: %v", waitErr)
-			if err == nil {
-				err = waitErr
-			}
 		}
 	}()
 
@@ -471,7 +477,7 @@ func (dl *downloader) Write(p []byte) (n int, err error) {
 	// - timeout happens
 loop:
 	for dl.offset >= dl.maxOffset {
-		var timeout = time.NewTimer(maxDownloaderIdleTime)
+		var timeout = time.NewTimer(time.Duration(dl.dls.opt.DownloaderIdleTime))
 		dl.mu.Unlock()
 		select {
 		case <-dl.quit:
@@ -554,6 +560,7 @@ func (dl *downloader) open(offset int64) (err error) {
 // close the downloader
 func (dl *downloader) close(inErr error) (err error) {
 	// defer log.Trace(dl.dls.src, "inErr=%v", err)("err=%v", &err)
+	defer vfscommon.RecoverPanic(dl.dls.src, &err)
 	checkErr := func(e error) {
 		if e == nil || errors.Is(err, asyncreader.ErrorStreamAbandoned) {
 			return
@@ -561,17 +568,20 @@ func (dl *downloader) close(inErr error) (err error) {
 		err = e
 	}
 	dl.mu.Lock()
-	if dl.in != nil {
-		checkErr(dl.in.Close())
-		dl.in = nil
-	}
-	if dl.tr != nil {
-		dl.tr.Done(dl.dls.ctx, inErr)
-		dl.tr = nil
-	}
+	defer dl.mu.Unlock()
+	// Mark closed and detach the reader and transfer before closing them:
+	// closing the reader runs backend code, and if that panics the recover
+	// above must not leave the downloader locked or looking still open.
 	dl._closed = true
-	dl.mu.Unlock()
-	return nil
+	in, tr := dl.in, dl.tr
+	dl.in, dl.tr = nil, nil
+	if in != nil {
+		checkErr(in.Close())
+	}
+	if tr != nil {
+		tr.Done(dl.dls.ctx, inErr)
+	}
+	return err
 }
 
 // closed returns true if the downloader has been closed already
@@ -620,6 +630,7 @@ func (dl *downloader) stopAndClose(inErr error) (err error) {
 
 // Start downloading to the local file starting at offset until maxOffset.
 func (dl *downloader) download() (n int64, err error) {
+	defer vfscommon.RecoverPanic(dl.dls.src, &err)
 	// defer log.Trace(dl.dls.src, "")("err=%v", &err)
 	n, err = dl.in.WriteTo(dl)
 	if err != nil && !errors.Is(err, asyncreader.ErrorStreamAbandoned) {

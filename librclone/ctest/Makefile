@@ -17,7 +17,7 @@ ctest.o: ctest.c librclone.h
 	$(CC) $(CFLAGS) -c $^ $(LDFLAGS)
 
 $(LIB) librclone.h:
-	go build --buildmode=c-archive -o $(LIB) github.com/rclone/rclone/librclone
+	go build --buildmode=c-archive -o $(LIB) github.com/Somebodybro/rclone-WA-proto/librclone
 
 test:	ctest$(EXE)
 	./ctest$(EXE)

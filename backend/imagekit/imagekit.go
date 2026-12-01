@@ -13,16 +13,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Somebodybro/rclone-WA-proto/backend/imagekit/client"
-	"github.com/Somebodybro/rclone-WA-proto/fs"
-	"github.com/Somebodybro/rclone-WA-proto/fs/config"
-	"github.com/Somebodybro/rclone-WA-proto/fs/config/configmap"
-	"github.com/Somebodybro/rclone-WA-proto/fs/config/configstruct"
-	"github.com/Somebodybro/rclone-WA-proto/fs/hash"
-	"github.com/Somebodybro/rclone-WA-proto/lib/encoder"
-	"github.com/Somebodybro/rclone-WA-proto/lib/pacer"
-	"github.com/Somebodybro/rclone-WA-proto/lib/readers"
-	"github.com/Somebodybro/rclone-WA-proto/lib/version"
+	"github.com/rclone/rclone/backend/imagekit/client"
+	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/config"
+	"github.com/rclone/rclone/fs/config/configmap"
+	"github.com/rclone/rclone/fs/config/configstruct"
+	"github.com/rclone/rclone/fs/fshttp"
+	"github.com/rclone/rclone/fs/hash"
+	"github.com/rclone/rclone/lib/encoder"
+	"github.com/rclone/rclone/lib/pacer"
+	"github.com/rclone/rclone/lib/readers"
+	"github.com/rclone/rclone/lib/version"
 )
 
 const (
@@ -32,6 +33,12 @@ const (
 )
 
 var systemMetadataInfo = map[string]fs.MetadataHelp{
+	"mtime": {
+		Help:     "Time of last modification, read from the file's updatedAt field",
+		Type:     "RFC 3339",
+		Example:  "2006-01-02T15:04:05.999999999Z07:00",
+		ReadOnly: true,
+	},
 	"btime": {
 		Help:     "Time of file birth (creation) read from Last-Modified header",
 		Type:     "RFC 3339",
@@ -182,6 +189,7 @@ type Fs struct {
 	features *fs.Features     // optional features
 	ik       *client.ImageKit // ImageKit client
 	pacer    *fs.Pacer        // pacer for API calls
+	srv      *http.Client     // client for downloads from the URL endpoint
 }
 
 // Object describes a ImageKit file
@@ -218,6 +226,7 @@ func NewFs(ctx context.Context, name string, root string, m configmap.Mapper) (f
 		name:  name,
 		opt:   *opt,
 		ik:    ik,
+		srv:   fshttp.NewClient(ctx),
 		pacer: fs.NewPacer(ctx, pacer.NewDefault(pacer.MinSleep(minSleep), pacer.MaxSleep(maxSleep), pacer.DecayConstant(decayConstant))),
 	}
 
@@ -471,7 +480,7 @@ func (f *Fs) Rmdir(ctx context.Context, dir string) (err error) {
 			FolderPath: f.EncodePath(path.Join(f.root, dir)),
 		})
 
-		if res.StatusCode == http.StatusNotFound {
+		if res != nil && res.StatusCode == http.StatusNotFound {
 			return false, fs.ErrorDirNotFound
 		}
 
@@ -496,7 +505,7 @@ func (f *Fs) Purge(ctx context.Context, dir string) (err error) {
 			FolderPath: f.EncodePath(remote),
 		})
 
-		if res.StatusCode == http.StatusNotFound {
+		if res != nil && res.StatusCode == http.StatusNotFound {
 			return false, fs.ErrorDirNotFound
 		}
 
@@ -593,12 +602,12 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 	var offset int64
 	var count int64
 
-	fs.FixRangeOption(options, -1)
+	fs.FixRangeOption(options, o.Size())
 	partialContent := false
 	for _, option := range options {
 		switch x := option.(type) {
 		case *fs.RangeOption:
-			offset, count = x.Decode(-1)
+			offset, count = x.Decode(o.Size())
 			partialContent = true
 		case *fs.SeekOption:
 			offset = x.Offset
@@ -624,25 +633,33 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 		return nil, err
 	}
 
-	client := &http.Client{}
-	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+count-1))
-	resp, err := client.Do(req)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if partialContent {
+		if count > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+count-1))
+		} else {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		}
+	}
+	resp, err := o.fs.srv.Do(req)
 
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("failed to download %q: %s", o.remote, resp.Status)
 	}
 
 	end := resp.ContentLength
 
 	if partialContent && resp.StatusCode == http.StatusOK {
-		skip := offset
-
-		if offset < 0 {
-			skip = end + offset + 1
-		}
-
-		_, err = io.CopyN(io.Discard, resp.Body, skip)
+		// The server ignored the Range request so skip to the
+		// offset and limit what is read ourselves
+		_, err = io.CopyN(io.Discard, resp.Body, offset)
 		if err != nil {
 			if resp != nil {
 				_ = resp.Body.Close()
@@ -650,7 +667,11 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 			return nil, err
 		}
 
-		return readers.NewLimitedReadCloser(resp.Body, end-skip), nil
+		limit := end - offset
+		if count > 0 && count < limit {
+			limit = count
+		}
+		return readers.NewLimitedReadCloser(resp.Body, limit), nil
 	}
 
 	return resp.Body, nil
@@ -753,6 +774,7 @@ func uploadFile(ctx context.Context, f *Fs, in io.Reader, srcRemote string, opti
 // Metadata returns the metadata for the object
 func (o *Object) Metadata(ctx context.Context) (metadata fs.Metadata, err error) {
 
+	metadata.Set("mtime", o.file.UpdatedAt.Format(time.RFC3339Nano))
 	metadata.Set("btime", o.file.CreatedAt.Format(time.RFC3339))
 	metadata.Set("size", strconv.FormatUint(o.file.Size, 10))
 	metadata.Set("file-type", o.file.FileType)

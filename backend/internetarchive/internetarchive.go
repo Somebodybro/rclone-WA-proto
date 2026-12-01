@@ -31,6 +31,19 @@ import (
 	"github.com/Somebodybro/rclone-WA-proto/lib/random"
 	"github.com/Somebodybro/rclone-WA-proto/lib/rest"
 	"github.com/ncw/swift/v2"
+	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/config"
+	"github.com/rclone/rclone/fs/config/configmap"
+	"github.com/rclone/rclone/fs/config/configstruct"
+	"github.com/rclone/rclone/fs/fserrors"
+	"github.com/rclone/rclone/fs/fshttp"
+	"github.com/rclone/rclone/fs/hash"
+	"github.com/rclone/rclone/lib/bucket"
+	"github.com/rclone/rclone/lib/encoder"
+	"github.com/rclone/rclone/lib/pacer"
+	"github.com/rclone/rclone/lib/random"
+	"github.com/rclone/rclone/lib/readers"
+	"github.com/rclone/rclone/lib/rest"
 )
 
 // Register with Fs
@@ -633,6 +646,27 @@ func (f *Fs) Copy(ctx context.Context, src fs.Object, remote string) (_ fs.Objec
 		"x-archive-filemeta-rclone-update-track": updateTracker,
 	}
 
+	mdata, err := fs.GetMetadataOptions(ctx, f, src, fs.MetadataAsOpenOptions(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if mdata != nil {
+		// IA ignores file metadata headers with the COPY directive.
+		headers["x-amz-metadata-directive"] = "REPLACE"
+	}
+	for key, value := range mdata {
+		key = strings.ToLower(key)
+		if key == "mtime" {
+			key = "rclone-mtime"
+		} else if strings.HasPrefix(key, "rclone-") {
+			// Keep the new copy tracker and mapped mtime, not the source internals.
+			continue
+		} else if _, readOnly := roMetadataKey[key]; readOnly {
+			continue
+		}
+		headers["x-archive-filemeta-"+key] = value
+	}
+
 	// make a PUT request at (IAS3)/:item/:path without body
 	var resp *http.Response
 	opts := rest.Opts{
@@ -854,11 +888,12 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	}
 
 	// make a PUT request at (IAS3)/encoded(:item/:path)
+	counter := readers.NewCountingReader(in)
 	var resp *http.Response
 	opts := rest.Opts{
 		Method:        "PUT",
 		Path:          "/" + url.PathEscape(path.Join(bucket, bucketPath)),
-		Body:          in,
+		Body:          counter,
 		ContentLength: &size,
 		ExtraHeaders:  headers,
 	}
@@ -867,6 +902,12 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		resp, err = o.fs.srv.Call(ctx, &opts)
 		return o.fs.shouldRetry(resp, err)
 	})
+
+	// Check the source supplied the number of bytes it declared
+	// otherwise a truncated file would be stored as a good upload
+	if err == nil && size >= 0 && int64(counter.BytesRead()) != size {
+		err = fmt.Errorf("expected %d bytes in input, but got %d: %w", size, counter.BytesRead(), io.ErrUnexpectedEOF)
+	}
 
 	// we can't update/find metadata here as IA will "ingest" uploaded file(s)
 	// upon uploads. (you can find its progress at https://archive.org/history/ItemNameHere )

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -56,11 +57,28 @@ var (
 		ClientSecret: obscure.MustReveal(rcloneEncryptedClientSecret),
 		RedirectURL:  oauthutil.RedirectLocalhostURL,
 	}
+
+	// hostnameRe matches a lower case API hostname within pCloud's
+	// domain, eg api.pcloud.com or eapi.pcloud.com
+	hostnameRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+pcloud\.com$`)
 )
 
 // Update the TokenURL with the actual hostname
 func updateTokenURL(oauthConfig *oauthutil.Config, hostname string) {
 	oauthConfig.TokenURL = "https://" + hostname + "/oauth2_token"
+}
+
+// callbackHostname checks and returns the API hostname pCloud sent back in the
+// OAuth callback, lower cased, or defaultHostname if it sent none.
+func callbackHostname(hostname string) (string, error) {
+	if hostname == "" {
+		return defaultHostname, nil
+	}
+	hostname = strings.ToLower(hostname)
+	if !hostnameRe.MatchString(hostname) {
+		return "", fmt.Errorf("invalid hostname %q in oauth response", hostname)
+	}
+	return hostname, nil
 }
 
 // Register with Fs
@@ -81,9 +99,9 @@ func init() {
 				if auth == nil || auth.Form == nil {
 					return errors.New("form not found in response")
 				}
-				hostname := auth.Form.Get("hostname")
-				if hostname == "" {
-					hostname = defaultHostname
+				hostname, err := callbackHostname(auth.Form.Get("hostname"))
+				if err != nil {
+					return err
 				}
 				// Save the hostname in the config
 				m.Set("hostname", hostname)
@@ -95,7 +113,6 @@ func init() {
 			return oauthutil.ConfigOut("", &oauthutil.Options{
 				OAuth2Config: oauthConfig,
 				CheckAuth:    checkAuth,
-				StateBlankOK: true, // pCloud seems to drop the state parameter now - see #4210
 			})
 		},
 		Options: append(oauthutil.SharedOptions, []fs.Option{{
@@ -238,6 +255,10 @@ func shouldRetry(ctx context.Context, resp *http.Response, err error) (bool, err
 
 	// Check if it is an api.Error
 	if apiErr, ok := err.(*api.Error); ok {
+		// Handle error 1101 specifically - don't retry as it's a permanent API restriction
+		if apiErr.Result == 1101 {
+			return false, err
+		}
 		// See https://docs.pcloud.com/errors/ for error treatment
 		// Errors are classified as 1xxx, 2xxx, etc.
 		switch apiErr.Result / 1000 {
@@ -531,10 +552,63 @@ func fileIDtoNumber(fileID string) string {
 // Should return true to finish processing
 type listAllFn func(*api.Item) bool
 
+// listAllRootRecursive handles recursive listing for root directory (folderid=0)
+// using a two-step approach to work around pCloud API limitation
+func (f *Fs) listAllRootRecursive(ctx context.Context, dirID string, directoriesOnly bool, filesOnly bool, fn listAllFn) (found bool, err error) {
+	// List root directory non-recursively to get immediate contents
+	var rootSubdirs []*api.Item
+	found, err = f.listAll(ctx, dirID, false, false, false, func(item *api.Item) bool {
+		if item.IsFolder {
+			// Store subdirectories for recursive list later
+			rootSubdirs = append(rootSubdirs, item)
+			// Handle directories immediately if not filesOnly
+			if !filesOnly {
+				if fn(item) {
+					return true // stop iteration
+				}
+			}
+		} else if !directoriesOnly {
+			// Handle files immediately if not directoriesOnly
+			if fn(item) {
+				return true // stop iteration
+			}
+		}
+		return false // continue iteration
+	})
+	if err != nil || found {
+		return found, err
+	}
+
+	// Recursively list each subdirectory
+	for _, subdir := range rootSubdirs {
+		subdirName := f.opt.Enc.ToStandardName(subdir.Name)
+		found, err = f.listAll(ctx, subdir.ID, directoriesOnly, filesOnly, true, func(item *api.Item) bool {
+			// Prepend the subdirectory name to create correct relative path
+			origItemName := item.Name
+			item.Name = subdirName + "/" + item.Name
+			result := fn(item)
+			item.Name = origItemName
+			return result
+		})
+		if err != nil || found {
+			return found, err
+		}
+	}
+
+	return found, nil
+}
+
 // Lists the directory required calling the user function on each item found
 //
 // If the user fn ever returns true then it early exits with found = true
 func (f *Fs) listAll(ctx context.Context, dirID string, directoriesOnly bool, filesOnly bool, recursive bool, fn listAllFn) (found bool, err error) {
+	// Special case: root directory with recursive listing
+	// pCloud API rejects folderid=0 with recursive=1 (error 1101)
+	// See: https://github.com/rclone/rclone/issues/9315
+	if recursive && dirIDtoNumber(dirID) == "0" {
+		return f.listAllRootRecursive(ctx, dirID, directoriesOnly, filesOnly, fn)
+	}
+
 	opts := rest.Opts{
 		Method:     "GET",
 		Path:       "/listfolder",
@@ -1463,6 +1537,8 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		if err != nil {
 			return fmt.Errorf("failed to make multipart upload for 0 length file: %w", err)
 		}
+		// Stop the form writer reading in if the request fails before sending it all
+		defer func() { _ = formReader.Close() }()
 
 		contentLength := overhead + size
 

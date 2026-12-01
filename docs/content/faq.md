@@ -156,7 +156,7 @@ file.
 The FTP and SFTP backends have their own `http_proxy` settings to
 support an HTTP CONNECT proxy (
 [--ftp-http-proxy](https://rclone.org/ftp/#ftp-http-proxy) and
-[--sftp-http-proxy](https://rclone.org/ftp/#sftp-http-proxy) )
+[--sftp-http-proxy](https://rclone.org/sftp/#sftp-http-proxy) )
 
 ### Rclone gives x509 SSL root certificates error
 
@@ -287,7 +287,7 @@ directory with millions of files in.
 
 Before rclone v1.70 has to load this entirely into memory as rclone
 objects. Each rclone object takes 0.5k-1k of memory. There is
-[a workaround for this](https://github.com/rclone/rclone/wiki/Big-syncs-with-millions-of-files)
+[a workaround for this](https://github.com/Somebodybro/rclone-WA-proto/wiki/Big-syncs-with-millions-of-files)
 which involves a bit of scripting.
 
 However with rclone v1.70 and later rclone will automatically save

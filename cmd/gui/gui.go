@@ -3,29 +3,36 @@ package gui
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
-	"embed"
+	_ "embed"
 	"fmt"
 	iofs "io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 
-	"github.com/Somebodybro/rclone-WA-proto/cmd"
-	"github.com/Somebodybro/rclone-WA-proto/fs"
-	"github.com/Somebodybro/rclone-WA-proto/fs/rc"
-	"github.com/Somebodybro/rclone-WA-proto/fs/rc/rcserver"
-	libhttp "github.com/Somebodybro/rclone-WA-proto/lib/http"
-	"github.com/Somebodybro/rclone-WA-proto/lib/random"
-	"github.com/Somebodybro/rclone-WA-proto/lib/systemd"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/rclone/rclone/cmd"
+	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/config/flags"
+	"github.com/rclone/rclone/fs/rc"
+	"github.com/rclone/rclone/fs/rc/rcserver"
+	libhttp "github.com/rclone/rclone/lib/http"
+	"github.com/rclone/rclone/lib/random"
+	"github.com/rclone/rclone/lib/systemd"
 	"github.com/skratchdot/open-golang/open"
 	"github.com/spf13/cobra"
 )
 
-//go:embed dist
-var assets embed.FS
+//go:embed dist.zip
+var distZip []byte
+
+//go:embed dist.tag
+var distTag string
 
 var (
 	guiAddr       []string
@@ -35,6 +42,7 @@ var (
 	noAuth        bool
 	noOpenBrowser bool
 	enableMetrics bool
+	noCheckUsage  bool
 )
 
 func init() {
@@ -47,6 +55,7 @@ func init() {
 	f.BoolVar(&noAuth, "no-auth", false, "Don't require auth for the RC API")
 	f.BoolVar(&noOpenBrowser, "no-open-browser", false, "Skip opening the browser automatically")
 	f.BoolVar(&enableMetrics, "enable-metrics", false, "Enable OpenMetrics/Prometheus compatible endpoint at /metrics")
+	flags.BoolVarP(f, &noCheckUsage, "no-check-usage", "", false, "Turn off the GUI's automatic remote usage checks", "")
 }
 
 var commandDefinition = &cobra.Command{
@@ -88,6 +97,14 @@ Use --user and --pass to set specific credentials:
 Use --no-auth to disable authentication entirely:
 
     rclone gui --no-auth
+
+Use --no-check-usage to turn off the GUI's automatic remote usage
+checks, which connect to every remote that supports them. This needs
+GUI version 1.2.1 or later and has no effect with --no-auth:
+
+    rclone gui --no-check-usage
+
+For more help see [the GUI docs](/gui/).
 `,
 	Annotations: map[string]string{
 		"versionIntroduced": "v1.74",
@@ -136,9 +153,6 @@ Use --no-auth to disable authentication entirely:
 			opt.HTTP.ListenAddr = []string{"localhost:0"}
 		}
 
-		// CORS: allow the GUI origin to make cross-port API requests.
-		opt.HTTP.AllowOrigin = guiOrigin
-
 		// Forward metrics flag to the RC server.
 		if command.Flags().Changed("enable-metrics") {
 			opt.EnableMetrics = enableMetrics
@@ -169,6 +183,12 @@ Use --no-auth to disable authentication entirely:
 				fs.Infof(nil, "No password specified. Using random password: %s", randomPass)
 			}
 		}
+		if noCheckUsage && opt.NoAuth {
+			fs.Logf(nil, "--no-check-usage has no effect without auth")
+		}
+
+		addr, _ := guiServer.Addr().(*net.TCPAddr)
+		opt.HTTP.AllowOrigin = resolveAllowOrigin(command.Flags().Changed("rc-allow-origin"), opt.HTTP.AllowOrigin, guiOrigin, addr, opt.NoAuth)
 
 		// Start the RC server (unchanged rcserver.Start)
 		rcServer, err := rcserver.Start(ctx, &opt)
@@ -185,15 +205,20 @@ Use --no-auth to disable authentication entirely:
 		if err != nil || spaHandler == nil {
 			return fmt.Errorf("failed to start GUI handler: %w", err)
 		}
+		guiServer.Router().Use(middleware.Compress(5))
 		guiServer.Router().Get("/*", spaHandler.ServeHTTP)
 		guiServer.Router().Head("/*", spaHandler.ServeHTTP)
 		guiServer.Serve()
 
 		guiURL := guiServer.URLs()[0]
-		fs.Logf(nil, "Serving GUI on %s", guiURL)
+		guiSource := fmt.Sprintf("version %s", strings.TrimSpace(distTag))
+		if srcPath != "" {
+			guiSource = fmt.Sprintf("from %s", srcPath)
+		}
+		fs.Logf(nil, "Serving GUI %s on %s", guiSource, guiURL)
 
 		// Open browser
-		loginURL := buildLoginURL(guiURL, rcURL, opt.Auth.BasicUser, opt.Auth.BasicPass, opt.NoAuth)
+		loginURL := buildLoginURL(guiURL, rcURL, opt.Auth.BasicUser, opt.Auth.BasicPass, opt.NoAuth, noCheckUsage)
 
 		fs.Logf(nil, "GUI available at %s", loginURL)
 		if !noOpenBrowser {
@@ -228,21 +253,43 @@ func originFromURL(rawURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
+// resolveAllowOrigin picks the Access-Control-Allow-Origin value for the RC
+// API server. An explicit --rc-allow-origin always wins. Otherwise a value is
+// derived from how the GUI is bound: the bound origin (e.g. http://[::]:5522)
+// is never what a browser sends in its Origin header when the GUI is bound to
+// a wildcard address, and the GUI may be reached via any number of hosts
+// (localhost, a LAN IP, a Docker host), so no single origin can match them
+// all.
+func resolveAllowOrigin(explicitAllowOrigin bool, currentAllowOrigin, guiOrigin string, addr *net.TCPAddr, noAuth bool) string {
+	if explicitAllowOrigin {
+		return currentAllowOrigin
+	}
+	switch {
+	case addr == nil || !addr.IP.IsUnspecified():
+		return guiOrigin
+	case !noAuth:
+		return "*"
+	default:
+		fs.Logf(nil, "GUI bound to a wildcard address with --no-auth: browsers can only use the API from %s. Enable auth or bind --addr to a specific host.", guiOrigin)
+		return guiOrigin
+	}
+}
+
 // guiSourceFS opens the GUI bundle at the given path. An empty path
-// returns the embedded bundle. The returned cleanup func must be
-// called on shutdown (no-op for embedded/DirFS, Close for the zip
-// reader).
+// returns the embedded bundle (read from the zip embedded in the binary).
+// The returned cleanup func must be called on shutdown (no-op for the
+// embedded bundle and DirFS, Close for an external zip reader).
 func guiSourceFS(path string) (iofs.FS, func() error, error) {
 	noop := func() error { return nil }
 	if path == "" {
-		sub, err := iofs.Sub(assets, "dist")
+		zr, err := zip.NewReader(bytes.NewReader(distZip), int64(len(distZip)))
 		if err != nil {
-			return nil, nil, fmt.Errorf("embedded GUI dir not found: was `make fetch-gui` run before building?: %w", err)
+			return nil, nil, fmt.Errorf("failed to read embedded GUI zip: was `make fetch-gui` run before building?: %w", err)
 		}
-		if _, err := iofs.Stat(sub, "index.html"); err != nil {
-			return nil, nil, fmt.Errorf("embedded GUI not found: was `make fetch-gui` run before building?: %w", err)
+		if _, err := iofs.Stat(zr, "index.html"); err != nil {
+			return nil, nil, fmt.Errorf("embedded GUI has no index.html: was `make fetch-gui` run before building?: %w", err)
 		}
-		return sub, noop, nil
+		return zr, noop, nil
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -288,8 +335,8 @@ func guiHandler(srcFS iofs.FS) (http.Handler, error) {
 // guiBaseURL is the GUI server's URL. rcURL is the RC API server's URL.
 // When auth is enabled it appends url, user, and pass as query
 // parameters so the React app can discover the API endpoint and
-// log in automatically.
-func buildLoginURL(guiBaseURL, rcURL, user, pass string, noAuth bool) string {
+// log in automatically, plus checkUsage=false if noCheckUsage is set.
+func buildLoginURL(guiBaseURL, rcURL, user, pass string, noAuth, noCheckUsage bool) string {
 	u, err := url.Parse(guiBaseURL)
 	if err != nil {
 		return guiBaseURL
@@ -302,6 +349,9 @@ func buildLoginURL(guiBaseURL, rcURL, user, pass string, noAuth bool) string {
 	q.Set("url", rcURL)
 	q.Set("user", user)
 	q.Set("pass", pass)
+	if noCheckUsage {
+		q.Set("checkUsage", "false")
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
 }

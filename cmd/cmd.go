@@ -268,6 +268,10 @@ func Run(Retry bool, showStats bool, cmd *cobra.Command, f func() error) {
 			fs.Errorf(nil, "Fatal error received - not attempting retries")
 			break
 		}
+		if maxErrorsReached(ci) {
+			fs.Errorf(nil, "Not retrying as --max-errors limit reached")
+			break
+		}
 		if accounting.GlobalStats().Errored() && !accounting.GlobalStats().HadRetryError() {
 			fs.Errorf(nil, "Can't retry any of the errors - not attempting retries")
 			break
@@ -379,6 +383,27 @@ func StartStats() func() {
 	}
 }
 
+var (
+	rcServer      *rcserver.Server
+	metricsServer *rcserver.MetricsServer
+)
+
+// StopRemoteControl shuts down the remote control and metrics servers started by initConfig.
+func StopRemoteControl() {
+	if rcServer != nil {
+		if err := rcServer.Shutdown(); err != nil {
+			fs.Errorf(nil, "Failed to stop remote control: %v", err)
+		}
+		rcServer = nil
+	}
+	if metricsServer != nil {
+		if err := metricsServer.Shutdown(); err != nil {
+			fs.Errorf(nil, "Failed to stop metrics server: %v", err)
+		}
+		metricsServer = nil
+	}
+}
+
 // initConfig is run by cobra after initialising the flags
 func initConfig() {
 	// Set the global options from the flags
@@ -422,14 +447,14 @@ func initConfig() {
 	}
 
 	// Start the remote control server if configured
-	_, err = rcserver.Start(ctx, &rc.Opt)
+	rcServer, err = rcserver.Start(ctx, &rc.Opt)
 	if err != nil {
 		fs.Fatalf(nil, "Failed to start remote control: %v", err)
 	}
 
 	// Start the metrics server if configured and not running the "rc" command
 	if len(os.Args) >= 2 && os.Args[1] != "rc" {
-		_, err = rcserver.MetricsStart(ctx, &rc.Opt)
+		metricsServer, err = rcserver.MetricsStart(ctx, &rc.Opt)
 		if err != nil {
 			fs.Fatalf(nil, "Failed to start metrics server: %v", err)
 		}
@@ -481,6 +506,11 @@ func initConfig() {
 	}
 }
 
+// maxErrorsReached returns true if the --max-errors limit has been reached
+func maxErrorsReached(ci *fs.ConfigInfo) bool {
+	return ci.MaxErrors > 0 && accounting.GlobalStats().GetTotalErrors() >= int64(ci.MaxErrors)
+}
+
 func resolveExitCode(err error) {
 	ctx := context.Background()
 	ci := fs.GetConfig(ctx)
@@ -503,6 +533,8 @@ func resolveExitCode(err error) {
 		os.Exit(exitcode.TransferExceeded)
 	case errors.Is(err, fssync.ErrorMaxDurationReached):
 		os.Exit(exitcode.DurationExceeded)
+	case errors.Is(err, accounting.ErrorMaxErrorsReached), maxErrorsReached(ci):
+		os.Exit(exitcode.ErrorsExceeded)
 	case fserrors.ShouldRetry(err):
 		os.Exit(exitcode.RetryError)
 	case fserrors.IsNoRetryError(err), fserrors.IsNoLowLevelRetryError(err):
@@ -536,6 +568,9 @@ func AddBackendFlags() {
 func Main() {
 	setupRootCommand(Root)
 	AddBackendFlags()
+	if err := registerEnumFlagCompletions(Root); err != nil {
+		fs.Fatalf(nil, "Failed to register flag completions: %v", err)
+	}
 	if err := Root.Execute(); err != nil {
 		if strings.HasPrefix(err.Error(), "unknown command") && selfupdateEnabled {
 			Root.PrintErrf("You could use '%s selfupdate' to get latest features.\n\n", Root.CommandPath())

@@ -90,6 +90,12 @@ func modifyClient(ctx context.Context, opt *Options, client *common.BaseClient) 
 	if opt.Provider == noAuth {
 		client.Signer = getNoAuthSigner()
 	}
+	// Set Accept-Encoding: gzip on every request to stop the Go HTTP
+	// transport transparently decompressing objects.
+	client.Interceptor = func(request *http.Request) error {
+		request.Header.Set("Accept-Encoding", "gzip")
+		return nil
+	}
 }
 
 // getClient makes http client according to the global options
@@ -118,6 +124,10 @@ func shouldRetry(ctx context.Context, resp *http.Response, err error) (bool, err
 		}
 		// If it is a timeout then we want to retry that
 		if ociError.GetCode() == "RequestTimeout" {
+			return true, err
+		}
+		// Parallel part uploads can collide on the same object
+		if ociError.GetHTTPStatusCode() == http.StatusConflict && ociError.GetCode() == "ConcurrentObjectUpdate" {
 			return true, err
 		}
 	}

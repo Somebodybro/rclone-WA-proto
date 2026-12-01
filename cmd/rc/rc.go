@@ -52,7 +52,7 @@ var commandDefinition = &cobra.Command{
 	Use:   "rc commands parameter",
 	Short: `Run a command against a running rclone.`,
 	Long: strings.ReplaceAll(`This runs a command against a running rclone.  Use the |--url| flag to
-specify an non default URL to connect on.  This can be either a
+specify a non-default URL to connect on.  This can be either a
 ":port" which is taken to mean <http://localhost:port> or a
 "host:port" which is taken to mean <http://host:port>.
 
@@ -334,10 +334,8 @@ func list(ctx context.Context) error {
 		}
 		fmt.Printf("### %s: %s {#%s}\n\n", info["Path"], info["Title"], strings.ReplaceAll(info["Path"].(string), "/", "-"))
 		fmt.Printf("%s\n\n", info["Help"])
-		if authRequired := info["AuthRequired"]; authRequired != nil {
-			if authRequired.(bool) {
-				fmt.Printf("**Authentication is required for this call.**\n\n")
-			}
+		if noAuth, ok := info["NoAuth"]; ok && noAuth.(bool) {
+			fmt.Printf("**Authentication is not required for this call.**\n\n")
 		}
 	}
 	return nil

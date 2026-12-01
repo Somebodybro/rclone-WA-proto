@@ -11,10 +11,9 @@ import (
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/unlock",
-		Fn:           rcConfigPassword,
-		Title:        "Unlock the config file.",
-		AuthRequired: true,
+		Path:  "config/unlock",
+		Fn:    rcConfigPassword,
+		Title: "Unlock the config file.",
 		Help: `
 Unlocks the config file if it is locked.
 
@@ -46,10 +45,9 @@ func rcConfigPassword(ctx context.Context, in rc.Params) (out rc.Params, err err
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/dump",
-		Fn:           rcDump,
-		Title:        "Dumps the config file.",
-		AuthRequired: true,
+		Path:  "config/dump",
+		Fn:    rcDump,
+		Title: "Dumps the config file.",
 		Help: `
 Returns a JSON object:
 - key: value
@@ -68,10 +66,9 @@ func rcDump(ctx context.Context, in rc.Params) (out rc.Params, err error) {
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/get",
-		Fn:           rcGet,
-		Title:        "Get a remote in the config file.",
-		AuthRequired: true,
+		Path:  "config/get",
+		Fn:    rcGet,
+		Title: "Get a remote in the config file.",
 		Help: `
 Parameters:
 
@@ -93,13 +90,22 @@ func rcGet(ctx context.Context, in rc.Params) (out rc.Params, err error) {
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/listremotes",
-		Fn:           rcListRemotes,
-		Title:        "Lists the remotes in the config file and defined in environment variables.",
-		AuthRequired: true,
+		Path:  "config/listremotes",
+		Fn:    rcListRemotes,
+		Title: "Lists the remotes in the config file and defined in environment variables.",
 		Help: `
+This takes the following parameters:
+
+- long - set to true to return an object for each remote instead of its name
+
 Returns
-- remotes - array of remote names
+- remotes - array of remote names, or if long is set, array of objects with
+    - name - name of the remote
+    - type - type of the remote, e.g. "s3"
+    - source - where the remote is defined: "file" or "environment"
+    - description - description of the remote
+
+The objects are the same as those output by "rclone listremotes --long --json".
 
 See the [listremotes](/commands/rclone_listremotes/) command for more information on the above.
 `,
@@ -109,6 +115,17 @@ See the [listremotes](/commands/rclone_listremotes/) command for more informatio
 // Return the a list of remotes in the config file
 // including any defined by environment variables.
 func rcListRemotes(ctx context.Context, in rc.Params) (out rc.Params, err error) {
+	long, err := in.GetBool("long")
+	if rc.NotErrParamNotFound(err) {
+		return nil, err
+	}
+	if long {
+		remotes := GetRemotes()
+		if remotes == nil {
+			remotes = []Remote{}
+		}
+		return rc.Params{"remotes": remotes}, nil
+	}
 	remoteNames := GetRemoteNames()
 	if remoteNames == nil {
 		remoteNames = []string{}
@@ -121,13 +138,21 @@ func rcListRemotes(ctx context.Context, in rc.Params) (out rc.Params, err error)
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/providers",
-		Fn:           rcProviders,
-		Title:        "Shows how providers are configured in the config file.",
-		AuthRequired: true,
+		Path:  "config/providers",
+		Fn:    rcProviders,
+		Title: "Shows how providers are configured in the config file.",
 		Help: `
 Returns a JSON object:
-- providers - array of objects
+- providers - array of objects, one for each backend, with these keys
+    - Name - name of the backend, used as the type in the config file
+    - Description - description of the backend
+    - Prefix - prefix for the backend's command line flags
+    - Options - array of Option blocks for the backend's config
+    - CommandHelp - array of backend commands, each with Name, Short, Long and Opts
+    - Aliases - other names this backend is known by
+    - Hide - set if this backend shouldn't be shown in the configurator
+    - MetadataInfo - help about the metadata this backend supports, with System and Help keys, or null
+    - Overview - object describing the backend, e.g. its Tier, Features and Hashes
 
 See the [config providers](/commands/rclone_config_providers/) command
 for more information on the above.
@@ -166,8 +191,7 @@ func init() {
 `
 		}
 		rc.Add(rc.Call{
-			Path:         "config/" + name,
-			AuthRequired: true,
+			Path: "config/" + name,
 			Fn: func(ctx context.Context, in rc.Params) (rc.Params, error) {
 				return rcConfig(ctx, in, name)
 			},
@@ -239,10 +263,9 @@ func rcConfig(ctx context.Context, in rc.Params, what string) (out rc.Params, er
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/delete",
-		Fn:           rcDelete,
-		Title:        "Delete a remote in the config file.",
-		AuthRequired: true,
+		Path:  "config/delete",
+		Fn:    rcDelete,
+		Title: "Delete a remote in the config file.",
 		Help: `
 Parameters:
 
@@ -265,10 +288,47 @@ func rcDelete(ctx context.Context, in rc.Params) (out rc.Params, err error) {
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/setpath",
-		Fn:           rcSetPath,
-		Title:        "Set the path of the config file",
-		AuthRequired: true,
+		Path:  "config/unset",
+		Fn:    rcUnset,
+		Title: "Unset keys in a remote in the config file.",
+		Help: `
+Parameters:
+
+- name - name of remote
+- keys - a list of key names to remove
+
+Returns:
+
+- removed - a list of the keys that were actually removed
+
+See the [config unset](/commands/rclone_config_unset/) command for more information on the above.
+`,
+	})
+}
+
+// Remove keys from a remote in the config file
+func rcUnset(ctx context.Context, in rc.Params) (out rc.Params, err error) {
+	name, err := in.GetString("name")
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	err = in.GetStruct("keys", &keys)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := UnsetRemote(name, keys...)
+	if err != nil {
+		return nil, err
+	}
+	return rc.Params{"removed": removed}, nil
+}
+
+func init() {
+	rc.Add(rc.Call{
+		Path:  "config/setpath",
+		Fn:    rcSetPath,
+		Title: "Set the path of the config file",
 		Help: `
 Parameters:
 
@@ -289,10 +349,9 @@ func rcSetPath(ctx context.Context, in rc.Params) (out rc.Params, err error) {
 
 func init() {
 	rc.Add(rc.Call{
-		Path:         "config/paths",
-		Fn:           rcPaths,
-		Title:        "Reads the config file path and other important paths.",
-		AuthRequired: true,
+		Path:  "config/paths",
+		Fn:    rcPaths,
+		Title: "Reads the config file path and other important paths.",
 		Help: `
 Returns a JSON object with the following keys:
 
